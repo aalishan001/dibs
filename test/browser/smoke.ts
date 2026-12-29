@@ -137,6 +137,13 @@ try {
       must(read.from === "icon" && read.video && read.video.id === read.video.addressId, JSON.stringify(read).slice(0, 300));
       return `id matches, ${read.ms} ms`;
     });
+    await check("the icon's ok goes away, so it can't seem to belong to the next video", async () => {
+      const badges = "chrome.tabs.query({}).then((all) => Promise.all(all.map((t) => chrome.action.getBadgeText({ tabId: t.id })))).then((b) => b.join(''))";
+      await page.until(`${badges}.then((b) => b === "ok")`, "the ok to show", 2000);
+      const start = Date.now();
+      await page.until(`${badges}.then((b) => b === "")`, "the ok to go away", 6000);
+      return `gone after about ${((Date.now() - start) / 1000).toFixed(1)} s`;
+    });
   };
 
   await Promise.all([signIn(), apis(), youtube()]);

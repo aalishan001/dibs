@@ -13,6 +13,18 @@ async function keep(from: Read["from"], raw: unknown, ms: number, error = "the p
   return read;
 }
 
+// YouTube changes videos without reloading, so the browser never clears the
+// badge by itself and it would seem to belong to the next video.
+const clearing = new Map<number, ReturnType<typeof setTimeout>>();
+async function badge(tabId: number, text: string) {
+  clearTimeout(clearing.get(tabId));
+  await chrome.action.setBadgeText({ tabId, text });
+  clearing.set(tabId, setTimeout(() => {
+    clearing.delete(tabId);
+    chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {}); // the tab may be closed by now
+  }, 3000));
+}
+
 // The toolbar icon may look into the page because of activeTab.
 chrome.action.onClicked.addListener(async (tab) => {
   if (!tab.id || !tab.url?.startsWith("https://www.youtube.com/watch")) return void chrome.runtime.openOptionsPage();
@@ -26,7 +38,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     error = String(e instanceof Error ? e.message : e).slice(0, 200);
   }
   const read = await keep("icon", raw, Math.round(performance.now() - start), error);
-  await chrome.action.setBadgeText({ tabId: tab.id, text: read.video ? "ok" : "!" });
+  await badge(tab.id, read.video ? "ok" : "!");
 });
 
 // A click on the button gives no such access, so the page's own reader sends the video.
