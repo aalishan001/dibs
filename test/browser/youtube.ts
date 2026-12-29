@@ -76,10 +76,10 @@ try {
     const address = `(location.pathname === "/watch" && new URL(location.href).searchParams.get("v"))`;
     const message = "(document.getElementById('dibs-message')?.innerText ?? '')";
     const playing = (previous: string) => tab.until(`(() => { const v = ${address}; return v && v !== "${previous}" && document.querySelector("ytd-watch-metadata #owner #dibs-button") && document.getElementById("movie_player")?.getPlayerResponse?.()?.videoDetails?.videoId === v && v; })()`, "a new video with the button under it");
-    const press = async (during?: string) => {
+    const press = async (during?: string, before?: string) => {
       await tab.run("document.getElementById('dibs-message')?.remove(), 1");
       await tab.run("window.hits ||= (['pointerdown', 'click'].forEach((t) => addEventListener(t, (e) => { if (e.isTrusted) hits.push(`${t} ${e.target.tagName}#${e.target.id} at ${e.clientX},${e.clientY}`); }, true)), []), 1");
-      await tab.click("#dibs-button", during);
+      await tab.click("#dibs-button", during, before);
       try {
         return (await tab.until(`document.getElementById("dibs-button").innerText === "Dibs" && ${message}`, "the message after a click", 5000)) as string;
       } catch (e) {
@@ -167,6 +167,16 @@ try {
     await check("a click counts when the page moves the button in the middle of it", async () => {
       const said = await press("document.querySelector('ytd-watch-metadata').style.paddingTop = '60px', 1");
       await tab.run("document.querySelector('ytd-watch-metadata').style.paddingTop = '', 1");
+      must(/^You already have /.test(said), said);
+      return "counted";
+    });
+    await check("a click counts when the button moves just before it, during YouTube's animation", async () => {
+      const meta = "document.querySelector('ytd-watch-metadata').style.paddingTop";
+      // Ends once the page has moved but the picture of the old one is still on the screen.
+      const said = await press(undefined, `(async () => { const s = document.createElement("style"); s.id = "slow"; s.textContent = "::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 2s !important }"; document.head.append(s); await document.startViewTransition(() => { ${meta} = "90px"; }).ready; return 1; })()`);
+      const hit = await tab.run("window.hits.at(-2)");
+      await tab.run(`${meta} = "", document.getElementById("slow").remove(), 1`);
+      must(hit.startsWith("pointerdown HTML#"), `the animation was not running: ${hit}`);
       must(/^You already have /.test(said), said);
       return "counted";
     });

@@ -78,8 +78,8 @@ export async function startBrave(headless: boolean) {
       }
     };
     // A real mouse click in the middle of an element, not a scripted one.
-    // "during" runs between the button going down and coming up.
-    const click = async (selector: string, during?: string) => {
+    // "during" runs between the button going down and coming up, "before" just before it goes down.
+    const click = async (selector: string, during?: string, before?: string) => {
       // Like a person, wait until it is drawn and has stopped moving.
       const spot = `(() => { const b = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return b?.width ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null; })()`;
       let at = await until(spot, `${selector} to be drawn`);
@@ -89,13 +89,16 @@ export async function startBrave(headless: boolean) {
         still = now.x === at.x && now.y === at.y ? still + 1 : 0;
         at = now;
       }
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at }, sessionId);
+      if (before) await run(before);
       for (const type of ["mousePressed", "mouseReleased"]) {
         await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }, sessionId);
         if (during && type === "mousePressed") await run(during);
       }
     };
     const front = () => send("Page.bringToFront", {}, sessionId);
-    const shot = async (file: string) => writeFileSync(file, Buffer.from((await send("Page.captureScreenshot", { format: "png" }, sessionId)).data, "base64"));
+    // A tab behind another one may never be drawn, so it comes to the front first.
+    const shot = async (file: string) => (await front(), writeFileSync(file, Buffer.from((await send("Page.captureScreenshot", { format: "png" }, sessionId)).data, "base64")));
     return { targetId, sessionId, run, until, click, front, shot };
   }
 

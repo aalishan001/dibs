@@ -25,13 +25,24 @@ box.style.cssText = "position:fixed;left:24px;bottom:24px;z-index:9999;max-width
 // them while the mouse is down. So a press that began on a button counts
 // wherever it ends, unless the mouse was dragged away.
 const buttons = new Map<HTMLButtonElement, () => void>();
-const under = (e: MouseEvent) =>
+const near = (e: MouseEvent, p: { x: number; y: number }) => Math.hypot(e.clientX - p.x, e.clientY - p.y) < 10;
+const hits = (e: MouseEvent) =>
   [...buttons.keys()].reverse().find((b) => {
     if (e.target === b) return true;
     if (e.target !== document.documentElement || !b.isConnected) return false;
     const r = b.getBoundingClientRect();
     return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
   });
+// Where the mouse last came to a button. If the button moves away during the
+// animation, the picture on the screen still shows it there.
+let rested: { on: HTMLButtonElement; x: number; y: number } | null = null;
+window.addEventListener("pointermove", (e) => {
+  if (!e.isTrusted) return;
+  const on = hits(e);
+  if (on) rested = { on, x: e.clientX, y: e.clientY };
+  else if (e.target !== document.documentElement) rested = null;
+}, { capture: true, passive: true });
+const under = (e: MouseEvent) => hits(e) ?? (e.target === document.documentElement && rested && near(e, rested) ? rested.on : undefined);
 let from: { on: HTMLButtonElement; x: number; y: number } | null = null;
 window.addEventListener("pointerdown", (e) => {
   const on = e.isTrusted && under(e);
@@ -39,7 +50,7 @@ window.addEventListener("pointerdown", (e) => {
 }, true);
 window.addEventListener("click", (e) => {
   if (!e.isTrusted) return;
-  const on = from && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 10 ? from.on : under(e);
+  const on = from && near(e, from) ? from.on : under(e);
   from = null;
   if (on?.isConnected && !on.disabled) buttons.get(on)?.();
 }, true);
