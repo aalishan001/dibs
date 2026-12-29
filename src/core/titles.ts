@@ -10,6 +10,7 @@ export type Parsed = {
   platform?: string;
   indian: boolean;
   not?: "song" | "collection" | "no trailer word";
+  weak?: true; // only words like "in cinemas" suggest a trailer, which a list of releases has too
 };
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -19,6 +20,7 @@ const TRAILER = words(noise.trailer);
 const NEVER = words(noise.never);
 const SONG = words(noise.songs);
 const INDIAN = words([...noise.indian, ...Object.keys(noise.languages).filter((l) => !["english", "korean", "japanese"].includes(l))]);
+const ABROAD = ["en", "ko", "ja"];
 const INDIAN_SCRIPT = /[\u0900-\u0dff]/;
 const before = noise.before.map(escape).join("|");
 // "Official Hindi Teaser Trailer 2" and the like, taken out as one piece.
@@ -27,7 +29,7 @@ const DROP = new RegExp(`^(?:${[...noise.drop, ...Object.keys(noise.languages), 
 const NUMBER: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const SEASON = /(?:[\s:,-]*)\b(?:season\s*(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)|s(\d{1,2}))\b(?!\s*(?:e|ep)\s?\d)/i;
 const DATE_LIKE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b.*\d|\d.*\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\d{1,2}[./-]\d{1,2}[./-]\d{2}/i;
-const RELEASE_LINE = /\b(?:in|only in|only on)\s+(?:select\s+)?(?:cinemas|theat(?:re|er)s)\b|\breleas(?:es|ing)\b|\bstreaming\b|\bout (?:now|on)\b|\bpremieres\b|\bonly on\b/i;
+const RELEASE_LINE = /\b(?:in|only in|only on)\s+(?:select\s+)?(?:cinemas|theat(?:re|er)s)\b|\breleasing\b|\breleases\s+(?:on|in|this|worldwide|today|tomorrow|\d)|\bstreaming\b|\bout (?:now|on)\b|\bpremieres\b|\bonly on\b/i;
 
 // Takes "S3" or "Season Three" out of a name.
 export function readSeason(text: string): { season?: number; rest: string } {
@@ -53,6 +55,20 @@ export function channelPlatform(channel: string): string | undefined {
   return platforms.find((p) => p.channels.some((c) => (c.length < 5 ? lower === c : lower.startsWith(c) || lower.endsWith(c))))?.name;
 }
 
+const LANGUAGE = Object.keys(noise.languages).join("|");
+// "in Hindi, Tamil & Telugu" says where a film is dubbed, not what it is.
+const LANGUAGES = new RegExp(`(?:\\b(?:${LANGUAGE})\\b\\s*(?:,|&|/|\\+|and)+\\s*)+(?:${LANGUAGE})\\b`, "gi");
+const FILM_IN = new RegExp(`(?:(?<![\\p{L}])(?:latest|new|upcoming|official)?\\s?(${LANGUAGE})\\s?(?:movie|film|cinema|trailer|teaser|glimpse|entertainer|thriller|drama|comedy)|\\blanguage\\s*[:-]\\s*(${LANGUAGE})\\b)`, "giu");
+
+// The language a film is in, from "an upcoming Kannada film" or "#TeluguTrailer". Only if one clearly leads.
+function languageIn(description: string, channel: string): string | undefined {
+  const seen = [...description.slice(0, 5000).replace(LANGUAGES, " ").matchAll(FILM_IN)].map((m) => (m[1] ?? m[2])!.toLowerCase());
+  const own = new RegExp(`\\b(${LANGUAGE})\\b`, "i").exec(channel)?.[1];
+  if (own) seen.push(own.toLowerCase(), own.toLowerCase());
+  const top = seen.find((l) => seen.filter((x) => x === l).length * 2 > seen.length);
+  return top && (noise.languages as Record<string, string>)[top];
+}
+
 export function parseTitle(title: string, channel = "", description = ""): Parsed {
   const text = title.slice(0, 300).replace(LINKS, " ").normalize("NFKC");
   const out: Parsed = { names: [], indian: INDIAN.test(`${text} ${channel}`) || INDIAN_SCRIPT.test(text) || INDIAN.test(description.slice(0, 600)) };
@@ -61,13 +77,16 @@ export function parseTitle(title: string, channel = "", description = ""): Parse
   if (NEVER.test(text)) out.not = "collection";
   else if (!isTrailer && SONG.test(text)) out.not = "song";
   else if (!isTrailer && !RELEASE_LINE.test(text)) out.not = "no trailer word";
+  else if (!isTrailer) out.weak = true;
 
   const { season } = readSeason(text);
   if (season) out.season = season;
   const year = /(?<!\d)(20[12]\d)(?!\d)/.exec(text);
   if (year) out.year = Number(year[1]);
   const language = Object.entries(noise.languages).find(([name]) => new RegExp(`(?:^|[|(\\[]|trailer|teaser|\\bin)\\s*(?:official\\s+)?${name}\\b`, "i").test(text) || new RegExp(`\\b${name}\\s+(?:official\\s+)?(?:trailer|teaser)`, "i").test(text));
-  if (language) out.language = language[1];
+  const code = language?.[1] ?? languageIn(description, channel);
+  if (code) out.language = code;
+  if (code && !ABROAD.includes(code)) out.indian = true;
   const platform = channelPlatform(channel) ?? findPlatform(text);
   if (platform) out.platform = platform;
 

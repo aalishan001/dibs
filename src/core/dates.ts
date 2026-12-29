@@ -11,7 +11,7 @@ export type TextDate = {
   india: boolean; // the words around it name India
   words: string;
 };
-export type TextDates = { theatre?: TextDate; stream?: TextDate; plain?: TextDate; hint?: string };
+export type TextDates = { theatre?: TextDate; stream?: TextDate; plain?: TextDate; hint?: string; many?: true }; // many: three or more different days, as in a list of films
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const count = (day: string) => Date.parse(`${day}T00:00:00Z`) / 86_400_000;
@@ -196,6 +196,7 @@ function best(all: Scored[], place: Scored["place"]): TextDate | undefined {
 export function readDates(title: string, description: string, published: string): TextDates {
   const all = [...read(title.slice(0, 300), published, true), ...read(description.slice(0, 10_000), published, false)];
   const out: TextDates = {};
+  if (new Set(all.filter((d) => d.precision === "day").map((d) => d.day)).size > 2) out.many = true;
   for (const place of ["theatre", "stream", "plain"] as const) {
     const date = best(all, place);
     if (date) out[place] = date;

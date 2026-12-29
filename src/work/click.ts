@@ -54,7 +54,7 @@ export async function claim(video: Video, deps: Deps): Promise<Outcome> {
     if (entry.state === "look") return { text: sayLook(), tone: "info", undo };
     if (old && old.state !== "dropped" && old.state !== "look") {
       const [was, is] = [main(old), main(entry)];
-      if (is && (!was || (was.day === is.day && !changes.length) || entry.asks)) return was ? { text: entry.asks ?? sayAlready(entry), tone: "info" } : { text: sayAdded(entry), tone: "good", undo };
+      if (is && (!was || (was.day === is.day && !changes.length) || entry.asks)) return was ? { text: entry.asks ?? sayAlready(entry), tone: "info" } : { text: sayAdded(entry, decision.dateInVideo), tone: "good", undo };
       if (is && was && was.day !== is.day) return { text: sayAlready(entry, was.day), tone: "good", undo };
       if (!is) return { text: sayAlready(entry), tone: "info" };
       return { text: sayAlready(entry), tone: "info", undo };
@@ -63,7 +63,7 @@ export async function claim(video: Video, deps: Deps): Promise<Outcome> {
     if (entry.state === "out") return { text: sayOut(entry), tone: "info", undo };
     const first = main(entry);
     if (first && first.day < indianDay(deps.now()) && entry.dates.ott) return { text: sayOttOnly(entry), tone: "good", undo };
-    return { text: sayAdded(entry), tone: "good", undo };
+    return { text: sayAdded(entry, decision.dateInVideo), tone: "good", undo };
   }
 }
 

@@ -21,10 +21,16 @@ const shown = (cal: ReturnType<typeof fakeCalendar>) => cal.events().map((e) => 
 
 test("a clear trailer: two events, the second marked as expected", async () => {
   const { deps, click } = setup();
-  const o = await click("Chaar Diwaari | Official Trailer", { id: "chaar_offic" });
+  const o = await click("Chaar Diwaari | Official Trailer", { id: "chaar_offic", description: "In cinemas 8 January 2027" });
   assert.equal(o.text, "Dibs on Chaar Diwaari: Fri 8 Jan 2027, theatres. OTT expected 5 Mar.");
   assert.deepEqual(shown(deps.cal), ["2027-01-08 Chaar Diwaari · Theatres", "2027-03-05 Chaar Diwaari · OTT (expected)"]);
   assert.equal(deps.store.data.pending.length, 0);
+});
+
+test("a date only TMDB knows is never passed off as the trailer's", async () => {
+  const { click } = setup();
+  const o = await click("Chaar Diwaari | Official Teaser", { description: "Coming soon" });
+  assert.equal(o.text, "Dibs on Chaar Diwaari: Fri 8 Jan 2027, theatres. That date is TMDB's, the video gives none. OTT expected 5 Mar.");
 });
 
 test("six network calls or fewer, even the first time", async () => {

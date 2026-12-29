@@ -31,6 +31,8 @@ const DB: Work[] = [
   work({ tmdbId: 20, kind: "series", title: "Kaali Ghaati", world: "2023-01-10", seasons: [{ n: 1, day: "2023-01-10" }, { n: 2, day: "2027-01-15" }] }),
   work({ tmdbId: 21, kind: "series", title: "Night Ward", language: "en", indian: false, world: "2025-01-09", seasons: [{ n: 1, day: "2025-01-09" }, { n: 2, day: "2026-01-08" }, { n: 3, day: "2027-01-07" }] }),
   work({ tmdbId: 22, kind: "series", title: "Lal Diary", seasons: [{ n: 1 }] }),
+  work({ tmdbId: 24, title: "Ticket: Aakhri Local", language: "mr", india: { theatre: "2027-02-19" } }),
+  work({ tmdbId: 25, title: "Ticket", india: { theatre: "2014-06-06" } }),
   work({ tmdbId: 23, title: "Harbour", language: "en", indian: false, world: "2011-02-05" }),
 ];
 let calls = 0;
@@ -108,6 +110,19 @@ const cases: [string, Clip, string, string[], Partial<Decision>?][] = [
   ["a shorter name is not the same film", { title: "Harbour Lights | Trailer | In Theaters March 5, 2027" }, "dated", ["theatre 2027-03-05 india-unconfirmed", "ott 2027-04-30 expected"], { matched: false }],
   ["two different days in the text", { title: "Quiet Lantern | Trailer", about: "In cinemas 8 January 2027\nIn theatres 15 January 2027" }, "look", []],
   ["the weekday doesn't fit", { title: "Quiet Lantern | Trailer", about: "In cinemas Monday, 8 January 2027" }, "look", []],
+  // Found on real trailers, retold with made-up films
+  ["a name in two halves", { title: "Ticket - Aakhri Local Official Trailer | Actor One, Actor Two" }, "dated", ["theatre 2027-02-19 confirmed", "ott 2027-04-16 expected"], { id: "movie:24" }],
+  ["the language is only in the hashtags", { title: "Neer Kuzhi Official Trailer | Actor One", about: "Releasing worldwide at cinemas near you on Jan 1st, 2027!\n\n#NeerKuzhi #ActorOne #LatestTeluguTrailers" }, "dated", ["theatre 2027-01-01 confirmed", "ott 2027-01-29 expected"], { language: "te" }],
+  ["the language is only in a sentence", { title: "Neer Kuzhi Official Teaser", about: "The teaser of the upcoming Kannada entertainer Neer Kuzhi. In cinemas from 22-Jan-2027!" }, "dated", ["theatre 2027-01-22 confirmed", "ott 2027-02-19 expected"], { language: "kn" }],
+  ["a list of dubs is not the film's language", { title: "Quiet Lantern | Official Trailer", about: `${"The story of a small town and its lighthouse. ".repeat(15)}\nOnly in theaters March 5, 2027, in English, Hindi, Tamil & Telugu cinemas` }, "dated", ["theatre 2027-03-05 india-unconfirmed", "ott 2027-04-30 expected"]],
+  ["glimps, as some spell it", { title: "NEER KUZHI GLIMPS| Actor One | Kannada Movie 2027", about: "Coming soon" }, "waiting", [], { hint: "Coming soon", language: "kn" }],
+  ["a music service is not where the film streams", { title: "Neer Kuzhi Official Teaser | Actor One", about: "To listen on your favourite music streaming platform\nAmazon Prime Music: https://music.example/1" }, "waiting", [], { platforms: [] }],
+  ["a list of the month's releases", { title: "January 2027 Releases: Theatre and OTT | Film Chatter", about: "Everything coming in January on Netflix, JioHotstar and in theatres." }, "not a trailer", []],
+  ["a list of releases with a day in its title", { title: "8 January 2027 OTT and theatre picks | Film Chatter", about: "What to watch." }, "look", []],
+  ["many films and many days", { title: "Trailers | Coming to cinemas in January", about: "Film A in cinemas 1 January 2027\nFilm B in cinemas 8 January 2027\nFilm C in cinemas 14 January 2027" }, "look", []],
+  ["a list of films, with words a trailer has too", { title: "New films in cinemas January 2027 | Film Chatter" }, "look", []],
+  ["a release poster for a film TMDB knows", { title: "Chaar Diwaari | In Cinemas 8 January 2027" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
+  ["many days under one unknown name", { title: "January Dhamaka | Official Promo", about: "In cinemas 1 January 2027\nIn cinemas 8 January 2027, only in cinemas, grand release in theatres\nIn cinemas 14 January 2027" }, "look", []],
   // Not trailers
   ["a song", { title: "Dil Ka Safar - Full Video Song | Chaar Diwaari | Singer Two", about: "In cinemas 8 January 2027" }, "not a trailer", []],
   ["a lyric video", { title: "Tum Ho (Lyrical) | Chaar Diwaari" }, "not a trailer", []],

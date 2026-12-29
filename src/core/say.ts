@@ -2,12 +2,12 @@
 import type { Entry } from "./entry.ts";
 import { nameOf, sayDay } from "./events.ts";
 
-export function sayAdded(e: Entry): string {
+export function sayAdded(e: Entry, dateInVideo = true): string {
   const { theatre, premiere, ott } = e.dates;
   const main = theatre ?? premiere ?? ott;
   if (!main) return `${nameOf(e)} is on your list.`;
   if (main.precision === "month") return `Dibs on ${nameOf(e)}: ${sayDay(main.day).slice(4)}. Only the month is out, so this date will move.`;
-  const guess = main.status === "india-unconfirmed" ? " India date not confirmed." : "";
+  const guess = main.status === "india-unconfirmed" ? " India date not confirmed." : !dateInVideo && main.source === "tmdb-in" ? " That date is TMDB's, the video gives none." : "";
   if (main === theatre) return `Dibs on ${nameOf(e)}: ${sayDay(main.day)}, theatres.${guess}${ott ? ` ${ott.status === "expected" ? "OTT expected" : `On ${e.platforms[0] ?? "OTT"}`} ${sayDay(ott.day, "short")}.` : ""}`;
   return `Dibs on ${nameOf(e)}: ${sayDay(main.day)}, ${e.platforms[0] ?? "streaming"}.${guess}`;
 }

@@ -9,8 +9,15 @@ import { channelPlatform, findPlatform, type Parsed } from "./titles.ts";
 export type Decision = Pick<Entry, "id" | "kind" | "title" | "season" | "language" | "genres" | "minutes" | "where" | "platforms" | "dates" | "hint"> & {
   result: "dated" | "waiting" | "look" | "out" | "not a trailer";
   matched: boolean;
+  dateInVideo: boolean;
   notes: string[]; // for the history: what disagreed, and why it was decided this way
 };
+
+// The platform must be named where the text talks about watching. "Amazon Prime Music" under a teaser is about the song.
+function platformIn(description: string, inTitle: string | undefined): string | undefined {
+  const lines = description.slice(0, 1500).split("\n").filter((l) => /\b(?:only on|streaming|premieres? on|watch .{0,40} on)\b/i.test(l) && !/\b(?:music|songs?|audio|listen|album|jukebox)\b/i.test(l));
+  return lines.length ? (inTitle ?? lines.map(findPlatform).find(Boolean)) : undefined;
+}
 
 type Said = { day: string; precision: "day" | "month" } | undefined;
 
@@ -50,12 +57,15 @@ export function decide(video: Video, parsed: Parsed, match: Match, now: number, 
     dates: {},
     result: "look",
     matched: !!work,
+    dateInVideo: !!(text.theatre ?? text.stream ?? text.plain),
     notes,
   };
 
-  // No "trailer" in the title is fine if TMDB lists the video, or the text gives a clear release date.
-  const dated = !!(text.theatre?.sure || text.stream?.sure);
-  if (parsed.not && match.how !== "certain" && !(parsed.not === "no trailer word" && dated)) return { ...out, result: "not a trailer" };
+  // No "trailer" in the title is fine if TMDB lists the video, or the text gives a clear release day.
+  const clear = [text.theatre, text.stream].find((d) => d?.sure && d.precision === "day");
+  if (parsed.not && match.how !== "certain" && !(parsed.not === "no trailer word" && clear)) return { ...out, result: "not a trailer" };
+  // A film TMDB doesn't know needs more than a date: the video may be about many films.
+  if (!work && ((parsed.not && clear) || parsed.weak || text.many)) return { ...out, result: "look", ...(clear ? { hint: clear.words } : {}) };
 
   const known = [work?.india.theatre, work?.india.digital, work?.us.theatre, work?.us.digital, work?.world, ...(work?.seasons.map((s) => s.day) ?? [])];
   const theatreText = settle(text.theatre, known, indian, american);
@@ -63,7 +73,7 @@ export function decide(video: Video, parsed: Parsed, match: Match, now: number, 
   const plainText = settle(text.plain, known, indian, american);
 
   const channel = channelPlatform(video.channel);
-  const named = channel ?? findPlatform(streamText?.words ?? "") ?? (/\b(?:only on|streaming|premieres? on|watch .{0,40} on)\b/i.test(video.description.slice(0, 1500)) && !theatreText ? parsed.platform ?? findPlatform(video.description.slice(0, 1500)) : undefined);
+  const named = channel ?? findPlatform(streamText?.words ?? "") ?? (theatreText ? undefined : platformIn(video.description, parsed.platform));
   out.platforms = [...new Set([...(work?.platforms ?? []).map((p) => findPlatform(p) ?? p), ...(named ? [named] : [])])];
 
   const streaming = kind === "series" || (!theatreText && !work?.india.theatre && !!(named || streamText || work?.india.digital));

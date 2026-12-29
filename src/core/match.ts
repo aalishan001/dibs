@@ -12,6 +12,8 @@ export type Match = { how: "certain" | "close" | "unsure" | "none"; work?: Work 
 
 const CLOSE = 0.9;
 const score = (name: string, c: Pick<Candidate, "title" | "original">) => Math.max(closeness(name, c.title), closeness(name, c.original));
+// "Name - Second Half | Trailer" comes apart into two names that belong together.
+const scoreAll = (name: string, names: string[], c: Candidate) => (names.length > 1 && score(`${names[0]} ${names[1]}`, c) >= 0.95 ? 1 : score(name, c));
 
 // A trailer comes out from about a year and a half before the release to two months after.
 const near = (day: string | undefined, published: string) => {
@@ -25,7 +27,7 @@ export async function findWork(videoId: string, published: string, parsed: Parse
   // At most two searches and two detail calls, to stay inside the budget.
   for (const name of parsed.names.slice(0, 2)) {
     const found = await api.search(name, parsed.season ? "series" : "any");
-    ranked = found.map((c) => ({ c, s: score(name, c) })).filter((r) => r.s >= 0.6).sort((a, b) => b.s - a.s);
+    ranked = found.map((c) => ({ c, s: scoreAll(name, parsed.names, c) })).filter((r) => r.s >= 0.6).sort((a, b) => b.s - a.s);
     if (ranked.some((r) => r.s >= CLOSE)) break;
   }
   if (!ranked.length) return { how: "none" };
