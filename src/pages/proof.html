@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Dibs: proof page</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; color-scheme: light dark; }
+  label { display: block; margin: 12px 0; }
+  input { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+  button { padding: 8px 14px; font: inherit; margin: 4px 8px 4px 0; }
+  li { margin: 6px 0; }
+  code { user-select: all; }
+</style>
+<h1>Dibs: proof page</h1>
+<p>Checks the risky parts before anything else is built. What you type stays in this browser.</p>
+<h2>Set up once</h2>
+<p>Redirect address for the Google client: <code id="redirect"></code></p>
+<label>Google client id <input id="clientId" autocomplete="off" spellcheck="false"></label>
+<label>TMDB "API Read Access Token" <input id="tmdbKey" type="password" autocomplete="off"></label>
+<button id="save">Save</button> <span id="saved" role="status"></span>
+<h2>Run</h2>
+<button id="signIn">1. Connect Google Calendar</button>
+<button id="calendar">2. Make the calendar and one event</button>
+<button id="renew">3. Renew without a window</button>
+<label>Film to look up <input id="film" value="Dune: Part Two"></label>
+<button id="tmdb">4. Get this film from TMDB</button>
+<p>5. On a YouTube video, click the Dibs toolbar icon. Click through to another video and do it again.</p>
+<p>6. Leave this page open for a bit over an hour. It waits for the sign-in to run out, then renews it by itself.</p>
+<p id="wait" role="status"></p>
+<h2>Results</h2>
+<ul id="results"></ul>
+<button id="copy">Copy results</button>
+<button id="cleanup">Remove the test event</button>
+<script type="module" src="proof.js"></script>
+</html>
