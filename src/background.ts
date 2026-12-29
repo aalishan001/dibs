@@ -3,7 +3,7 @@ import type { Candidate } from "./core/entry.ts";
 import type { Lookup } from "./core/match.ts";
 import { Plain } from "./core/plain.ts";
 import { forgetToken, freshToken, getToken, revoke } from "./google/auth.ts";
-import { googleCalendar } from "./google/calendar.ts";
+import { CalendarError, googleCalendar } from "./google/calendar.ts";
 import { mainCalendar, WRITE } from "./google/main.ts";
 import { fromBackup, fromEvents } from "./store/backup.ts";
 import { alone, browserStore as store } from "./store/store.ts";
@@ -47,9 +47,12 @@ async function connect(): Promise<Reply> {
   if (!settings.clientId) return { text: "Add your Google client id in Settings first.", act: "settings" };
   await getToken({ clientId: settings.clientId, silent: false, ...(settings.hint ? { hint: settings.hint } : {}) });
   return alone(async () => {
-    const now = (await store.load()).settings;
-    if (!now.calendarId || !(await cal.hasCalendar(now.calendarId))) await store.save({ settings: { ...now, calendarId: await cal.makeCalendar() } });
+    const { settings: now, list } = await store.load();
+    // Asking for any calendar proves that signing in worked. A new one is made
+    // only when the first event needs it, so a backup can be restored first.
+    await cal.hasCalendar(now.calendarId ?? "dibs-check").catch((e) => { if (!(e instanceof CalendarError) || e.status !== 403 || e.message.startsWith("Turn on")) throw e; });
     const { done } = await retryPending(deps);
+    if (!now.calendarId && !Object.keys(list).length && !done.length) return { text: "Connected to Google Calendar. If you used Dibs before, restore your backup from the list now.", tone: "good" as const };
     return { text: done.length ? `Connected. ${done.length === 1 ? done[0]!.text : `${done.length} saved clicks went through.`}` : "Connected to Google Calendar.", tone: "good" as const };
   });
 }

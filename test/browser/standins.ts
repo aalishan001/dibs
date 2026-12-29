@@ -4,9 +4,13 @@
 export function standIns() {
   const g = globalThis as any;
   const events = new Map<string, any>();
-  const state = (g.standIn = { events, calls: [] as string[], calendars: 0, down: false, films: new Map<number, string>() });
+  const state = (g.standIn = { events, calls: [] as string[], calendars: 0, down: false, apiOff: false, films: new Map<number, string>() });
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const idOf = (name: string) => [...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 900_000, 7) + 1000;
+  chrome.identity.launchWebAuthFlow = (async ({ url }: { url: string }) => {
+    const q = new URL(url).searchParams;
+    return `${q.get("redirect_uri")}#access_token=made-up&expires_in=3599&scope=${encodeURIComponent(q.get("scope")!)}&state=${q.get("state")}`;
+  }) as any;
   g.fetch = async (input: string, init: any = {}) => {
     const url = new URL(input);
     const method = init.method ?? "GET";
@@ -26,7 +30,8 @@ export function standIns() {
     const body = init.body ? JSON.parse(init.body) : undefined;
     const [, , , , calendar, , id] = url.pathname.split("/").map(decodeURIComponent);
     if (!calendar) return json(200, { id: `made-up-calendar-${++state.calendars}` });
-    if (!url.pathname.includes("/events")) return json(200, { id: calendar });
+    if (state.apiOff) return json(403, { error: { errors: [{ reason: "accessNotConfigured" }] } });
+    if (!url.pathname.includes("/events")) return calendar!.startsWith("made-up") ? json(200, { id: calendar }) : json(404, { error: { errors: [{ reason: "notFound" }] } });
     if (!id && method === "GET") return json(200, { items: [...events.values()].filter((e) => e.status !== "cancelled") });
     if (method === "POST") {
       if (events.has(body.id)) return json(409, { error: { errors: [{ reason: "duplicate" }] } });

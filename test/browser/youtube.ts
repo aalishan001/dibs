@@ -209,6 +209,18 @@ try {
     if (shots) { await page.front(); await page.shot(`${shots}/settings.png`); }
   };
 
+  await check("connecting makes no calendar yet, and says so if the API is off", async () => {
+    const connect = () => page.run("chrome.runtime.sendMessage({ do: 'connect' }).then((r) => r.text)");
+    await worker.run("standIn.apiOff = true, 1");
+    const off = await connect();
+    must(/^Turn on the Google Calendar API/.test(off), off);
+    await worker.run("standIn.apiOff = false, 1");
+    const on = await connect();
+    must(/^Connected to Google Calendar\. If you used Dibs before/.test(on), on);
+    must((await worker.run("standIn.calendars")) === 0, "a calendar was made too early");
+    await worker.run("standIn.calls.length = 0, 1");
+    return on;
+  });
   await Promise.all([signIn(), apis(), youtube()]);
 } finally {
   await brave.stop();

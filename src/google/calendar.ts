@@ -2,9 +2,16 @@ const API = "https://www.googleapis.com/calendar/v3";
 
 export class CalendarError extends Error {
   status: number;
+  reason: string;
   constructor(status: number, reason: string) {
-    super(status === 0 ? "Couldn't reach Google Calendar." : `Google Calendar answered ${status}${reason ? ` (${reason})` : ""}.`);
+    super(
+      status === 0 ? "Couldn't reach Google Calendar."
+      : reason === "accessNotConfigured" ? "Turn on the Google Calendar API in your Google project, wait a minute, and try again."
+      : status === 429 || /ratelimit|quota/i.test(reason) ? "Google Calendar is busy. Try again in a minute."
+      : `Google Calendar answered ${status}${reason ? ` (${reason})` : ""}.`,
+    );
     this.status = status;
+    this.reason = reason;
   }
 }
 

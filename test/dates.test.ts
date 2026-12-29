@@ -120,3 +120,8 @@ test("long hostile text can't freeze it", () => {
     assert.ok(ms < 400, `${JSON.stringify(text.slice(0, 20))} took ${Math.round(ms)} ms`);
   }
 });
+
+test("with no publish date, a day without a year is never guessed", () => {
+  assert.deepEqual(readDates("Chaar Diwaari | Trailer | In Cinemas 6 January", "", ""), {});
+  assert.equal(readDates("Chaar Diwaari | Trailer | In Cinemas 6 January 2027", "", "").theatre?.day, "2027-01-06");
+});
