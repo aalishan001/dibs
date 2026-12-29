@@ -1,39 +1,100 @@
+import type { Candidate, Work } from "../core/entry.ts";
+import type { Lookup } from "../core/match.ts";
+
 const API = "https://api.themoviedb.org/3";
 
-export type Film = {
-  id: number;
-  title: string;
-  language: string;
-  india: { day: string; type: number }[]; // type 3 is theatres, 4 is digital
-  platforms: string[]; // from JustWatch, through TMDB
-  trailers: string[]; // YouTube ids
-};
+export class TmdbError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(status === 401 ? "TMDB didn't accept the key. Check it in Settings." : status === 429 ? "TMDB is busy. Try again in a minute." : status === 0 ? "Couldn't reach TMDB." : `TMDB answered ${status}.`);
+    this.status = status;
+  }
+}
 
 async function get(key: string, path: string, query: Record<string, string>): Promise<any> {
-  const res = await fetch(`${API}${path}?${new URLSearchParams(query)}`, {
-    headers: { Authorization: `Bearer ${key}` },
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`TMDB answered ${res.status}`);
+  const ask = () =>
+    fetch(`${API}${path}?${new URLSearchParams(query)}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8000) })
+      .catch(() => { throw new TmdbError(0); });
+  let res = await ask();
+  if (res.status === 429) {
+    // Told to slow down: wait as long as asked, up to 5 seconds, and try once more.
+    await new Promise((r) => setTimeout(r, Math.min(5, Number(res.headers.get("retry-after")) || 1) * 1000));
+    res = await ask();
+  }
+  if (!res.ok) throw new TmdbError(res.status);
   return res.json();
 }
 
-export async function findFilm(key: string, name: string): Promise<Film | undefined> {
-  const hit = (await get(key, "/search/movie", { query: name, region: "IN" })).results?.[0];
-  if (!hit) return undefined;
-  return readFilm(await get(key, `/movie/${Number(hit.id)}`, { append_to_response: "release_dates,videos,watch/providers" }));
+const text = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
+const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+// TMDB writes a day as midnight UTC. Keep the day, drop the rest.
+const dayOf = (v: unknown) => (/^\d{4}-\d{2}-\d{2}/.test(text(v)) ? text(v).slice(0, 10) : undefined);
+const INDIAN = new Set(["hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "or", "as", "bho"]);
+
+export function readCandidates(json: any, series: boolean): Candidate[] {
+  return list(json?.results)
+    .filter((r) => series || r.media_type === "movie" || r.media_type === "tv")
+    .slice(0, 20)
+    .map((r) => {
+      const tv = series || r.media_type === "tv";
+      const day = dayOf(tv ? r.first_air_date : r.release_date);
+      return {
+        kind: tv ? ("series" as const) : ("movie" as const),
+        tmdbId: Number(r.id),
+        title: text(tv ? r.name : r.title),
+        original: text(tv ? r.original_name : r.original_title),
+        language: text(r.original_language, 5),
+        ...(day ? { day } : {}),
+      };
+    });
 }
 
-export function readFilm(m: any): Film {
-  const text = (v: unknown) => String(v ?? "").slice(0, 200);
-  const india = m.release_dates?.results?.find((r: any) => r.iso_3166_1 === "IN")?.release_dates ?? [];
+export function readWork(m: any, kind: Work["kind"]): Work {
+  const releases = (country: string, types: number[]) =>
+    list(list(m.release_dates?.results).find((r) => r.iso_3166_1 === country)?.release_dates)
+      .filter((r) => types.includes(Number(r.type)))
+      .sort((a, b) => types.indexOf(Number(a.type)) - types.indexOf(Number(b.type)) || text(a.release_date).localeCompare(text(b.release_date)))
+      .map((r) => dayOf(r.release_date))[0];
+  // 3 is theatres, 2 a limited theatre run, 4 digital.
+  const country = (code: string) => {
+    const theatre = releases(code, [3, 2]);
+    const digital = releases(code, [4]);
+    return { ...(theatre ? { theatre } : {}), ...(digital ? { digital } : {}) };
+  };
+  const language = text(m.original_language, 5);
+  const world = dayOf(kind === "movie" ? m.release_date : m.first_air_date);
+  const minutes = Number(m.runtime ?? list(m.episode_run_time)[0]) || 0;
   return {
-    id: Number(m.id),
-    title: text(m.title),
-    language: text(m.original_language),
-    // TMDB writes a day as midnight UTC. Keep the day, drop the rest.
-    india: india.map((r: any) => ({ day: text(r.release_date).slice(0, 10), type: Number(r.type) })),
-    platforms: (m["watch/providers"]?.results?.IN?.flatrate ?? []).map((p: any) => text(p.provider_name)),
-    trailers: (m.videos?.results ?? []).filter((v: any) => v.site === "YouTube").map((v: any) => text(v.key)),
+    kind,
+    tmdbId: Number(m.id),
+    title: text(kind === "movie" ? m.title : m.name),
+    original: text(kind === "movie" ? m.original_title : m.original_name),
+    language,
+    indian: INDIAN.has(language) || list(m.origin_country).includes("IN"),
+    genres: list(m.genres).map((g) => text(g?.name, 40)).filter(Boolean).slice(0, 6),
+    ...(minutes ? { minutes } : {}),
+    ...(world ? { world } : {}),
+    india: kind === "movie" ? country("IN") : {},
+    us: kind === "movie" ? country("US") : {},
+    platforms: list(m["watch/providers"]?.results?.IN?.flatrate).map((p) => text(p?.provider_name, 40)).filter(Boolean).slice(0, 8),
+    trailers: list(m.videos?.results).filter((v) => v?.site === "YouTube").map((v) => text(v.key, 20)),
+    seasons: list(m.seasons).filter((s) => Number(s?.season_number) > 0).map((s) => {
+      const day = dayOf(s.air_date);
+      return { n: Number(s.season_number), ...(day ? { day } : {}) };
+    }),
+  };
+}
+
+const LANGUAGES = "en,hi,ta,te,ml,kn,bn,mr,pa,gu,null";
+
+export async function getWork(key: string, kind: Work["kind"], id: number): Promise<Work> {
+  const extra = kind === "movie" ? "release_dates,videos,watch/providers" : "videos,watch/providers";
+  return readWork(await get(key, `/${kind === "movie" ? "movie" : "tv"}/${id}`, { append_to_response: extra, include_video_language: LANGUAGES }), kind);
+}
+
+export function tmdb(key: string): Lookup {
+  return {
+    search: async (name, kind) => readCandidates(await get(key, kind === "series" ? "/search/tv" : "/search/multi", { query: name.slice(0, 120), include_adult: "false" }), kind === "series"),
+    details: (c) => getWork(key, c.kind, c.tmdbId),
   };
 }

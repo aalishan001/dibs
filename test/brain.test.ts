@@ -1,0 +1,164 @@
+// Made-up trailers against a made-up film database. Every name, channel and id is invented.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { decide, type Decision } from "../src/core/decide.ts";
+import { indianDay } from "../src/core/dates.ts";
+import type { Candidate, Work } from "../src/core/entry.ts";
+import { findWork, type Lookup } from "../src/core/match.ts";
+import { closeness, parseTitle } from "../src/core/titles.ts";
+
+const NOW = Date.parse("2026-12-29T18:30:00+05:30");
+const work = (w: Partial<Work> & Pick<Work, "tmdbId" | "title">): Work => ({
+  kind: "movie", original: w.title, language: "hi", indian: true, genres: [], india: {}, us: {}, platforms: [], trailers: [], seasons: [], ...w,
+});
+const DB: Work[] = [
+  work({ tmdbId: 1, title: "Chaar Diwaari", india: { theatre: "2027-01-08" }, trailers: ["chaar_offic"] }),
+  work({ tmdbId: 2, title: "Neela Aasman", india: { theatre: "2026-12-25" }, trailers: ["neela_offic"] }), // TMDB is behind
+  work({ tmdbId: 3, title: "Kadal Kaatru", language: "ta", india: { theatre: "2027-02-12" } }),
+  work({ tmdbId: 4, title: "Iron Harbour", language: "en", indian: false, world: "2027-02-05", us: { theatre: "2027-02-05" }, india: { theatre: "2027-02-12" }, trailers: ["harbour_off"] }),
+  work({ tmdbId: 5, title: "Paper Moonlight", language: "en", indian: false, world: "2027-06-05", us: { theatre: "2027-05-06" } }),
+  work({ tmdbId: 6, title: "Raat Ki Rani" }),
+  work({ tmdbId: 7, title: "Dhuaan", india: { theatre: "2009-03-06" } }), // an old film with the same name as a new one
+  work({ tmdbId: 8, title: "Parchhai", india: { theatre: "2027-03-05" } }),
+  work({ tmdbId: 9, title: "Parchhai", language: "bn", india: { theatre: "2027-04-02" } }), // two at once
+  work({ tmdbId: 10, title: "Teen Tigada 3", india: { theatre: "2027-05-28" } }),
+  work({ tmdbId: 11, title: "Teen Tigada 2", india: { theatre: "2024-05-28" } }),
+  work({ tmdbId: 12, title: "Khamosh Shehar", india: { digital: "2027-01-22" }, platforms: [] }),
+  work({ tmdbId: 13, title: "Gaon Express", india: { theatre: "2026-12-04" } }), // in theatres now
+  work({ tmdbId: 14, title: "Purani Haveli", india: { theatre: "2026-09-04" }, platforms: ["Netflix"] }),
+  work({ tmdbId: 15, title: "Sapno Ka Safar", india: { theatre: "2027-12-31" } }), // a placeholder date
+  work({ tmdbId: 16, title: "Mazhai Naal", language: "ta", india: { theatre: "2027-01-14", digital: "2027-02-20" } }),
+  work({ tmdbId: 20, kind: "series", title: "Kaali Ghaati", world: "2023-01-10", seasons: [{ n: 1, day: "2023-01-10" }, { n: 2, day: "2027-01-15" }] }),
+  work({ tmdbId: 21, kind: "series", title: "Night Ward", language: "en", indian: false, world: "2025-01-09", seasons: [{ n: 1, day: "2025-01-09" }, { n: 2, day: "2026-01-08" }, { n: 3, day: "2027-01-07" }] }),
+  work({ tmdbId: 22, kind: "series", title: "Lal Diary", seasons: [{ n: 1 }] }),
+  work({ tmdbId: 23, title: "Harbour", language: "en", indian: false, world: "2011-02-05" }),
+];
+let calls = 0;
+const api: Lookup = {
+  async search(name, kind) {
+    calls++;
+    return DB.filter((w) => (kind === "any" || w.kind === "series") && closeness(name, w.title) >= 0.4)
+      .map((w): Candidate => { const day = w.india.theatre ?? w.world; return { kind: w.kind, tmdbId: w.tmdbId, title: w.title, original: w.original, language: w.language, ...(day ? { day } : {}) }; });
+  },
+  async details(c) { calls++; return DB.find((w) => w.tmdbId === c.tmdbId)!; },
+};
+
+type Clip = { id?: string; title: string; about?: string; channel?: string; out?: string };
+async function click(c: Clip): Promise<Decision> {
+  const v = { id: c.id ?? "unlisted_id", title: c.title, description: c.about ?? "", channel: c.channel ?? "Some Label", published: c.out ?? "2026-12-20T10:00:00-08:00" };
+  const parsed = parseTitle(v.title, v.channel, v.description);
+  calls = 0;
+  const match = parsed.not && parsed.not !== "no trailer word" ? { how: "none" as const } : await findWork(v.id, indianDay(v.published), parsed, api);
+  assert.ok(calls <= 4, `${calls} calls to the film database`);
+  return decide(v, parsed, match, NOW);
+}
+
+// What we expect: result, then "slot day status" for each date.
+const cases: [string, Clip, string, string[], Partial<Decision>?][] = [
+  // Dates in the text, film known
+  ["listed trailer, same day", { id: "chaar_offic", title: "Chaar Diwaari | Official Trailer | Actor One", about: "In cinemas 8th January 2027" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
+  ["teaser of the same film gets the same id", { id: "chaar_tease", title: "Chaar Diwaari - Official Teaser | Actor One" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
+  ["listed, and newer than the database", { id: "neela_offic", title: "Neela Aasman | Trailer | In Cinemas 22 January 2027" }, "dated", ["theatre 2027-01-22 confirmed", "ott 2027-03-19 expected"], { id: "movie:2" }],
+  ["not listed, but the database's day had already passed", { title: "Neela Aasman | New Trailer | In Cinemas 22 January 2027", out: "2026-12-27T10:00:00+05:30" }, "dated", ["theatre 2027-01-22 confirmed", "ott 2027-03-19 expected"]],
+  ["Tamil film, shorter wait", { title: "Kadal Kaatru - Official Trailer (Tamil)" }, "dated", ["theatre 2027-02-12 confirmed", "ott 2027-03-12 expected"]],
+  ["streaming date already known", { title: "Mazhai Naal Tamil Trailer" }, "dated", ["theatre 2027-01-14 confirmed", "ott 2027-02-20 confirmed"]],
+  ["both dates in the text", { title: "Mazhai Naal Trailer", about: "In theatres 14 January 2027. \nStreaming on Netflix from 1 March 2027" }, "dated", ["theatre 2027-01-14 confirmed", "ott 2027-03-01 confirmed"]],
+  // Films from elsewhere
+  ["the Indian day beats the American one", { id: "harbour_off", title: "Iron Harbour | Official Trailer | In Theaters February 5, 2027" }, "dated", ["theatre 2027-02-12 confirmed", "ott 2027-04-09 expected"], { id: "movie:4" }],
+  ["no Indian day yet", { title: "Paper Moonlight - Official Trailer", about: "Only in theaters May 6, 2027" }, "dated", ["theatre 2027-05-06 india-unconfirmed", "ott 2027-07-01 expected"]],
+  ["two readings, American film", { title: "Paper Moonlight - Official Trailer - In Theaters 05.06.27" }, "dated", ["theatre 2027-05-06 india-unconfirmed", "ott 2027-07-01 expected"]],
+  ["the text names India", { title: "Paper Moonlight - Official Trailer", about: "In US theaters May 6, 2027 | In India May 14, 2027, in cinemas" }, "dated", ["theatre 2027-05-14 confirmed", "ott 2027-07-09 expected"]],
+  // Not in the database
+  ["small film, clear name and day", { title: "Ghar Wapsi 1947 | Official Trailer | In Cinemas 15 January 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-01-15 confirmed", "ott 2027-03-12 expected"], { matched: false, title: "Ghar Wapsi 1947" }],
+  ["two readings, Indian film", { title: "Ghar Wapsi 1947 Hindi Trailer | In Cinemas 05.06.27" }, "dated", ["theatre 2027-06-05 confirmed", "ott 2027-07-31 expected"]],
+  ["two readings, nobody knows whose film", { title: "Quiet Lantern | Official Trailer | In Cinemas 05.06.27" }, "look", []],
+  ["27.05.27", { title: "Ghar Wapsi 1947 Title Glimpse", about: "Unleashing worldwide on 27.05.27" , channel: "Tiny Films India" }, "dated", ["theatre 2027-05-27 confirmed", "ott 2027-07-22 expected"]],
+  ["6.18.2027", { title: "Quiet Lantern | Official Trailer", about: "In theaters 6.18.2027" }, "dated", ["theatre 2027-06-18 india-unconfirmed", "ott 2027-08-13 expected"]],
+  ["no year, December for January", { title: "Quiet Lantern | Official Trailer | Only In Theaters January 15" }, "dated", ["theatre 2027-01-15 india-unconfirmed", "ott 2027-03-12 expected"]],
+  ["no year and just passed", { title: "Quiet Lantern | Official Trailer | In Theaters December 11" }, "look", []],
+  ["new film, same name as an old one", { title: "Dhuaan | Official Trailer | In Cinemas 5 February 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-02-05 confirmed", "ott 2027-04-02 expected"], { matched: false }],
+  ["the late evening in America is the next day in India", { title: "Quiet Lantern Trailer | In Theaters December 28", out: "2026-12-27T22:30:00-08:00" }, "dated", ["theatre 2026-12-28 india-unconfirmed", "ott 2027-02-22 expected"]],
+  // Months, festivals and nothing
+  ["month only", { title: "Ghar Wapsi 1947 Trailer | In Cinemas August 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-08-01 confirmed"]],
+  ["month only, and the 1st has passed", { title: "Ghar Wapsi 1947 Trailer | In Cinemas December 2026", channel: "Tiny Films India" }, "dated", ["theatre 2026-12-31 confirmed"]],
+  ["month only, but the database knows the day", { title: "Kadal Kaatru Trailer | In Cinemas February 2027" }, "dated", ["theatre 2027-02-12 confirmed", "ott 2027-03-12 expected"]],
+  ["Pongal", { title: "Ghar Wapsi 1947 Teaser", about: "Worldwide from Pongal, 2027." }, "waiting", [], { hint: "Pongal, 2027" }],
+  ["coming soon", { title: "Raat Ki Rani | Official Teaser", about: "Coming soon" }, "waiting", [], { id: "movie:6", hint: "Coming soon" }],
+  ["nothing at all", { title: "Raat Ki Rani | Official Teaser" }, "waiting", [], { id: "movie:6" }],
+  ["31 December is a placeholder", { title: "Sapno Ka Safar | Teaser" }, "waiting", [], { id: "movie:15" }],
+  ["31 December said out loud is real", { title: "Sapno Ka Safar | Teaser | In Cinemas 31 December 2027" }, "dated", ["theatre 2027-12-31 confirmed", "ott 2028-02-25 expected"]],
+  // Streaming and series
+  ["film on a platform", { title: "Khamosh Shehar | Official Trailer | Netflix India", about: "Out 22 January, only on Netflix", channel: "Netflix India" }, "dated", ["premiere 2027-01-22 confirmed"], { platforms: ["Netflix"], where: "streaming" }],
+  ["platform's date, film not listed", { title: "Quiet Lantern | Official Trailer | Prime Video India", about: "Official Release Date - January 8, 2027 on Prime Video India", channel: "Prime Video India" }, "dated", ["premiere 2027-01-08 confirmed"], { platforms: ["Prime Video"] }],
+  ["new season, from the database", { title: "Kaali Ghaati Season 2 | Official Trailer | Sony LIV" , channel: "Sony LIV" }, "dated", ["premiere 2027-01-15 confirmed"], { id: "tv:20:s2", season: 2, platforms: ["Sony LIV"] }],
+  ["new season, in the text", { title: "Night Ward S3 | Trailer", about: "Streaming on JioHotstar from 8 January" }, "dated", ["premiere 2027-01-08 confirmed"], { id: "tv:21:s3", season: 3, platforms: ["JioHotstar"] }],
+  ["Season Three in words", { title: "Night Ward: Season Three | Official Trailer" }, "dated", ["premiere 2027-01-07 india-unconfirmed"], { id: "tv:21:s3" }],
+  ["season missing from the title", { title: "Night Ward | Official Trailer" }, "dated", ["premiere 2027-01-07 india-unconfirmed"], { id: "tv:21:s3" }],
+  ["a season nobody has listed yet", { title: "Kaali Ghaati Season 3 | Official Announcement" }, "waiting", [], { id: "tv:20:s3", season: 3 }],
+  ["first season with no date", { title: "Lal Diary | Teaser | ZEE5", channel: "ZEE5" }, "waiting", [], { platforms: ["ZEE5"] }],
+  // Already out
+  ["in theatres now, streaming still to come", { title: "Gaon Express | Trailer", out: "2026-11-20T10:00:00+05:30" }, "dated", ["theatre 2026-12-04 confirmed", "ott 2027-01-29 expected"]],
+  ["out, and on a platform", { title: "Purani Haveli | Trailer", out: "2026-08-20T10:00:00+05:30" }, "out", ["theatre 2026-09-04 confirmed"], { platforms: ["Netflix"] }],
+  ["an old trailer with an old date", { title: "Quiet Lantern S2 | Official Trailer", about: "Streaming on Netflix from 24 September", channel: "Netflix India", out: "2021-09-09T10:00:00+05:30" }, "out", ["premiere 2021-09-24 confirmed"]],
+  // Not sure
+  ["two films with one name at once", { title: "Parchhai | Official Teaser" }, "look", []],
+  ["two films with one name, but the text is clear", { title: "Parchhai | Official Teaser | In Cinemas 5 March 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-03-05 confirmed", "ott 2027-04-30 expected"], { matched: false }],
+  ["part 3 is not part 2", { title: "Teen Tigada 3 - Trailer" }, "dated", ["theatre 2027-05-28 confirmed", "ott 2027-07-23 expected"], { id: "movie:10" }],
+  ["part 4 is neither", { title: "Teen Tigada 4 - Teaser" }, "waiting", [], { matched: false }],
+  ["a shorter name is not the same film", { title: "Harbour Lights | Trailer | In Theaters March 5, 2027" }, "dated", ["theatre 2027-03-05 india-unconfirmed", "ott 2027-04-30 expected"], { matched: false }],
+  ["two different days in the text", { title: "Quiet Lantern | Trailer", about: "In cinemas 8 January 2027\nIn theatres 15 January 2027" }, "look", []],
+  ["the weekday doesn't fit", { title: "Quiet Lantern | Trailer", about: "In cinemas Monday, 8 January 2027" }, "look", []],
+  // Not trailers
+  ["a song", { title: "Dil Ka Safar - Full Video Song | Chaar Diwaari | Singer Two", about: "In cinemas 8 January 2027" }, "not a trailer", []],
+  ["a lyric video", { title: "Tum Ho (Lyrical) | Chaar Diwaari" }, "not a trailer", []],
+  ["a jukebox", { title: "Chaar Diwaari Audio Jukebox" }, "not a trailer", []],
+  ["a collection", { title: "THE BEST UPCOMING MOVIES 2027 (Trailers)" }, "not a trailer", []],
+  ["a top ten", { title: "Top 10 Trailers of the Week" }, "not a trailer", []],
+  ["a fan-made trailer", { title: "Chaar Diwaari 2 | Fan Made Trailer | In Cinemas 8 January 2028" }, "not a trailer", []],
+  ["a concept trailer", { title: "Iron Harbour 2 - Concept Trailer (2028)" }, "not a trailer", []],
+  ["a reaction", { title: "Chaar Diwaari Trailer REACTION!!" }, "not a trailer", []],
+  ["a review", { title: "Chaar Diwaari Trailer Review and Breakdown" }, "not a trailer", []],
+  ["a product ad", { title: "Introducing the new Zephyr Phone 9", about: "Order from 8 January 2027" }, "not a trailer", []],
+  ["a video about something else", { title: "I cooked rice for 30 days" }, "not a trailer", []],
+  ["a song in the film's name is fine", { title: "Songs of Rain | Official Trailer | In Cinemas 8 January 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { title: "Songs of Rain" }],
+  // Awkward titles
+  ["brackets and quality tags", { title: "CHAAR DIWAARI (Official Trailer) [4K] | Hindi" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
+  ["name after the tag", { title: "Official Trailer: Chaar Diwaari | Actor One" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
+  ["the name in quotes", { title: "Actor One's 'Chaar Diwaari' Trailer" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
+  ["the label's name first", { title: "Some Label | Chaar Diwaari | Trailer 2" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
+  ["hashtags and emoji", { title: "🔥 Chaar Diwaari Trailer 🔥 | #ChaarDiwaari #ActorOne" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
+  // Hostile
+  ["markup is only text", { title: "<img src=x onerror=alert(1)> | Official Trailer | In Cinemas 8 January 2027" }, "dated", ["theatre 2027-01-08 india-unconfirmed", "ott 2027-03-05 expected"], { matched: false }],
+  ["no usable name", { title: "Official Trailer | In Cinemas 8 January 2027" }, "look", []],
+  ["empty title", { title: "" }, "not a trailer", []],
+  ["a very long title", { title: `${"Chaar Diwaari ".repeat(500)}Trailer` }, "not a trailer", []],
+];
+
+for (const [name, clip, result, dates, more] of cases) {
+  test(name, async () => {
+    const d = await click(clip);
+    assert.equal(d.result, result, JSON.stringify(d));
+    assert.deepEqual(Object.entries(d.dates).map(([slot, x]) => `${slot} ${x!.day} ${x!.status}`), dates, JSON.stringify(d.notes));
+    for (const [k, v] of Object.entries(more ?? {})) assert.deepEqual(d[k as keyof Decision], v, k);
+  });
+}
+
+test("there are at least 60 examples", () => assert.ok(cases.length >= 60, String(cases.length)));
+
+test("a month-only date says so", async () => {
+  assert.equal((await click({ title: "Ghar Wapsi 1947 Trailer | In Cinemas August 2027" })).dates.theatre?.precision, "month");
+});
+
+test("when the video and the database disagree, the history keeps both", async () => {
+  const d = await click({ id: "harbour_off", title: "Iron Harbour | Official Trailer | In Theaters February 5, 2027" });
+  assert.match(d.notes.join(), /2027-02-12 for India.*2027-02-05/);
+});
+
+test("hostile titles can't freeze it", () => {
+  for (const text of ["official ".repeat(12_000), "(".repeat(100_000), "| ".repeat(50_000), "'".repeat(100_000), "season ".repeat(14_000), "hindi trailer ".repeat(7000)]) {
+    const start = performance.now();
+    parseTitle(text, text, text);
+    closeness(text.slice(0, 300), "Chaar Diwaari");
+    assert.ok(performance.now() - start < 200, JSON.stringify(text.slice(0, 12)));
+  }
+});
