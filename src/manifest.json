@@ -5,6 +5,12 @@
   "description": "One click on a trailer puts the Indian release date in your Google Calendar.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0pkQVVgq3LWdT+CGDqrzznS+XGWce8QBfwT9p5+ufhOSP+3S0vGMPPRqmFyc7WJual3tdxTubmT+ymGBt6qu3P8ywY1266ZLU4n/U8hOpoLfbG4uDwd1pkUbjmzEfMFv1UrI9QLjWRVsij+HpCJs/NoMKIxBbd4xxCo1Mu3S4IjOZc3cqGPxeqf1Zuzfb/fdnqyhy5wzMsuajmHJaX2aJGwFlT5AojBr8xWvSufkwwbNUQwqvaobEArojOxuaftwQtGzBf7mjJkFd4oeiM42BVhm/acgZHJLunlviOG6jnyKq7ZEv9gaQO/sQkRS4uAfMlWids7aImh+1WXZ9vZmpQIDAQAB",
   "minimum_chrome_version": "120",
+  "icons": {
+    "16": "16.png",
+    "32": "32.png",
+    "48": "48.png",
+    "128": "128.png"
+  },
   "permissions": [
     "activeTab",
     "scripting",
@@ -16,7 +22,11 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Dibs"
+    "default_title": "Dibs",
+    "default_icon": {
+      "16": "16.png",
+      "32": "32.png"
+    }
   },
   "options_ui": {
     "page": "proof.html",

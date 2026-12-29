@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- A flag planted to call dibs. The flag is also a play button. -->
+  <rect width="128" height="128" rx="28" fill="#ffb300"/>
+  <g fill="#1b1b2f" stroke="#1b1b2f" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M39 27 V103"/>
+    <path d="M39 27 L95 54 L39 81 Z"/>
+  </g>
+</svg>

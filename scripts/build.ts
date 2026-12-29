@@ -13,6 +13,7 @@ await Promise.all([
 ]);
 copyFileSync("src/manifest.json", "dist/manifest.json");
 copyFileSync("src/pages/proof.html", "dist/proof.html");
+for (const size of [16, 32, 48, 128]) copyFileSync(`src/icons/${size}.png`, `dist/${size}.png`);
 
 const files = readdirSync("dist").map((name) => ({ name, bytes: readFileSync(`dist/${name}`) }));
 // A zip stores each file deflated plus about 120 bytes of names and headers.
