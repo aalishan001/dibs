@@ -1,0 +1,23 @@
+{
+  "name": "dibs",
+  "version": "0.0.1",
+  "private": true,
+  "description": "One click on a trailer puts the Indian release date in your Google Calendar.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "test:brave": "node scripts/build.ts && node test/browser/smoke.ts",
+    "check:public": "node scripts/check-public.ts"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.10",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}
