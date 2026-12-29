@@ -1,4 +1,4 @@
-import type { Settings } from "../store/store.ts";
+import { alone, type Settings } from "../store/store.ts";
 import { ask, byId } from "./dom.ts";
 
 const status = byId("status");
@@ -6,7 +6,7 @@ const say = (text: string) => { status.textContent = text; status.hidden = !text
 const load = async () => ((await chrome.storage.local.get("settings")).settings ?? {}) as Settings;
 const FIELDS = ["clientId", "tmdbKey", "calendarId"] as const;
 
-async function save() {
+const save = () => alone(async () => {
   const settings = await load();
   for (const f of FIELDS) {
     const value = byId<HTMLInputElement>(f).value.trim();
@@ -14,7 +14,7 @@ async function save() {
     else delete settings[f];
   }
   await chrome.storage.local.set({ settings });
-}
+});
 
 async function show() {
   const settings = await load();

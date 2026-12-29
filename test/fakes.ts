@@ -3,6 +3,7 @@ import type { Candidate, Work } from "../src/core/entry.ts";
 import type { Lookup } from "../src/core/match.ts";
 import { closeness } from "../src/core/titles.ts";
 import { type Cal, CalendarError, eventBody, type GEvent, nextDay } from "../src/google/calendar.ts";
+import type { Main } from "../src/google/main.ts";
 import type { Data, Store } from "../src/store/store.ts";
 
 export const film = (w: Partial<Work> & Pick<Work, "tmdbId" | "title">): Work => ({
@@ -76,10 +77,37 @@ export function fakeCalendar() {
 }
 
 export function fakeStore(): Store & { data: Data } {
-  const data: Data = { settings: {}, list: {}, pending: [] };
+  const data: Data = { settings: {}, list: {}, pending: [], imports: [] };
   return {
     data,
     load: async () => structuredClone(data),
     save: async (part) => void Object.assign(data, structuredClone(part)),
   };
+}
+
+// The user's own calendar. "replaces" picks which of the two ways Google might treat hidden fields.
+export function fakeMain(events: GEvent[], replaces = false) {
+  const all = new Map(events.map((e) => [e.id, structuredClone({ status: "confirmed", updated: "2026-12-01T00:00:00Z", eventType: "default", ...e })]));
+  const state = { all, patches: 0, failAfter: Infinity, savedFirst: true, beforePatch: () => {} };
+  const main: Main & { state: typeof state } = {
+    state,
+    list: async () => [...all.values()].map((e) => structuredClone(e)),
+    get: async (id) => (all.has(id) ? structuredClone(all.get(id)!) : null),
+    async patch(id, change: any) {
+      state.beforePatch();
+      if (++state.patches > state.failAfter) throw new CalendarError(0, "");
+      const e: any = all.get(id);
+      if (e.eventType === "fromGmail" && Object.keys(change).some((k) => k !== "extendedProperties")) throw new CalendarError(400, "eventTypeRestriction");
+      const { extendedProperties, ...rest } = change;
+      Object.assign(e, rest);
+      if (extendedProperties) {
+        const hidden = { ...(replaces ? {} : e.extendedProperties?.private), ...extendedProperties.private };
+        for (const k of Object.keys(hidden)) if (hidden[k] === null) delete hidden[k];
+        e.extendedProperties = { private: hidden };
+      }
+      e.updated = `2026-12-29T00:00:${String(state.patches).padStart(2, "0")}Z`;
+      return structuredClone(e);
+    },
+  };
+  return main;
 }

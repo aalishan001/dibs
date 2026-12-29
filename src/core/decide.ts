@@ -64,7 +64,7 @@ export function decide(video: Video, parsed: Parsed, match: Match, now: number, 
 
   const channel = channelPlatform(video.channel);
   const named = channel ?? findPlatform(streamText?.words ?? "") ?? (/\b(?:only on|streaming|premieres? on|watch .{0,40} on)\b/i.test(video.description.slice(0, 1500)) && !theatreText ? parsed.platform ?? findPlatform(video.description.slice(0, 1500)) : undefined);
-  out.platforms = [...new Set([...(work?.platforms ?? []), ...(named ? [named] : [])])];
+  out.platforms = [...new Set([...(work?.platforms ?? []).map((p) => findPlatform(p) ?? p), ...(named ? [named] : [])])];
 
   const streaming = kind === "series" || (!theatreText && !work?.india.theatre && !!(named || streamText || work?.india.digital));
   const put = (slot: Slot, d: Said, status: ReleaseDate["status"], source: ReleaseDate["source"]) => {

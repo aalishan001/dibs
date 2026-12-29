@@ -12,7 +12,7 @@
     "build": "node scripts/build.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
-    "test:brave": "node scripts/build.ts && node test/browser/smoke.ts",
+    "test:brave": "node scripts/build.ts && node test/browser/all.ts",
     "check:public": "node scripts/check-public.ts"
   },
   "devDependencies": {

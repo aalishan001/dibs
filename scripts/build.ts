@@ -1,5 +1,5 @@
 // Builds the extension into dist/ and fails if it is over budget.
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { deflateRawSync, gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
@@ -15,7 +15,15 @@ copyFileSync("src/manifest.json", "dist/manifest.json");
 for (const file of readdirSync("src/pages").filter((f) => /\.(html|css)$/.test(f))) copyFileSync(`src/pages/${file}`, `dist/${file}`);
 for (const size of [16, 32, 48, 128]) copyFileSync(`src/icons/${size}.png`, `dist/${size}.png`);
 
-const files = readdirSync("dist").map((name) => ({ name, bytes: readFileSync(`dist/${name}`) }));
+// A private page for measuring accuracy, only where the trailers to check are.
+const trailers = "notes/trailers/check.json";
+if (existsSync(trailers) && !process.argv.includes("--release")) {
+  await build({ ...shared, format: "esm", entryPoints: ["test/check/check.ts"] });
+  copyFileSync("test/check/check.html", "dist/check.html");
+  copyFileSync(trailers, "dist/check.json");
+}
+
+const files = readdirSync("dist").filter((name) => !name.startsWith("check.")).map((name) => ({ name, bytes: readFileSync(`dist/${name}`) }));
 // A zip stores each file deflated plus about 120 bytes of names and headers.
 const zipped = files.reduce((sum, f) => sum + deflateRawSync(f.bytes, { level: 9 }).length + 120, 0);
 const onYouTube = ["youtube.js", "reader.js"].reduce((sum, f) => sum + gzipSync(readFileSync(`dist/${f}`), { level: 9 }).length, 0);

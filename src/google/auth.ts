@@ -14,12 +14,12 @@ export class AuthError extends Error {
   }
 }
 
-export function authUrl(o: { clientId: string; redirect: string; state: string; silent: boolean; hint?: string }): string {
+export function authUrl(o: { clientId: string; redirect: string; state: string; silent: boolean; hint?: string; scope?: string }): string {
   const q = new URLSearchParams({
     client_id: o.clientId,
     redirect_uri: o.redirect,
     response_type: "token",
-    scope: SCOPE,
+    scope: o.scope ?? SCOPE,
     state: o.state,
   });
   if (o.silent) q.set("prompt", "none");
@@ -27,7 +27,7 @@ export function authUrl(o: { clientId: string; redirect: string; state: string; 
   return `https://accounts.google.com/o/oauth2/v2/auth?${q}`;
 }
 
-export function readRedirect(url: string, state: string, now: number): Token {
+export function readRedirect(url: string, state: string, now: number, scope = SCOPE): Token {
   const u = new URL(url);
   const q = new URLSearchParams(u.hash.slice(1) || u.search.slice(1));
   if (q.get("state") !== state) throw new AuthError("the answer doesn't belong to this request");
@@ -36,11 +36,12 @@ export function readRedirect(url: string, state: string, now: number): Token {
   const value = q.get("access_token");
   const seconds = Number(q.get("expires_in"));
   if (!value || !(seconds > 0)) throw new AuthError("no token in the answer");
-  if (!(q.get("scope") ?? "").split(" ").includes(SCOPE)) throw new AuthError("the calendar permission was not granted");
+  if (!(q.get("scope") ?? "").split(" ").includes(scope)) throw new AuthError("the calendar permission was not granted");
   return { value, expiresAt: now + seconds * 1000 };
 }
 
-export async function getToken(o: { clientId: string; silent: boolean; patient?: boolean; hint?: string }): Promise<Token> {
+// A token for any wider permission is handed back and never stored.
+export async function getToken(o: { clientId: string; silent: boolean; patient?: boolean; hint?: string; scope?: string }): Promise<Token> {
   const state = crypto.randomUUID();
   const url = authUrl({ ...o, redirect: chrome.identity.getRedirectURL(), state });
   const answer = await chrome.identity.launchWebAuthFlow(
@@ -49,8 +50,8 @@ export async function getToken(o: { clientId: string; silent: boolean; patient?:
       : { url, interactive: true },
   );
   if (!answer) throw new AuthError("the sign-in window closed without an answer");
-  const token = readRedirect(answer, state, Date.now());
-  await chrome.storage.session.set({ token });
+  const token = readRedirect(answer, state, Date.now(), o.scope);
+  if (!o.scope) await chrome.storage.session.set({ token });
   return token;
 }
 

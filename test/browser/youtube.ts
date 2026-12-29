@@ -1,27 +1,8 @@
-// Checks in a real Brave what can be checked without anyone's account.
-// Run with: npm run test:brave   (add HEADED=1 to watch it)
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+// One click on real YouTube pages, with stand-ins for Google and TMDB.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { resolve } from "node:path";
-import { startBrave } from "./brave.ts";
+import { check, expectedId, must, shots, start } from "./setup.ts";
 import { standIns } from "./standins.ts";
-
-const results: { ok: boolean; name: string; detail: string }[] = [];
-async function check(name: string, work: () => Promise<string>) {
-  const start = Date.now();
-  let ok = true;
-  let detail: string;
-  try { detail = await work(); } catch (e) { ok = false; detail = String(e instanceof Error ? e.message : e); }
-  results.push({ ok, name, detail });
-  console.log(`${ok ? "PASS" : "FAIL"} ${name} (${Date.now() - start} ms): ${detail}`);
-}
-const must = (condition: unknown, message: string) => { if (!condition) throw new Error(message); };
-
-const key = JSON.parse(readFileSync("dist/manifest.json", "utf8")).key as string;
-const expectedId = [...createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 32)]
-  .map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
 
 // Stands in for Google: one address answers at once, the other shows a page and waits.
 const server = createServer((req, res) => {
@@ -31,10 +12,8 @@ const server = createServer((req, res) => {
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-const brave = await startBrave(!process.env.HEADED);
-console.log(brave.version);
+const { brave, id } = await start();
 try {
-  const { id } = await brave.send("Extensions.loadUnpacked", { path: resolve(process.env.DIST ?? "dist") });
   await check("the extension id is fixed", async () => { must(id === expectedId, `${id} is not ${expectedId}`); return id; });
   const page = await brave.open(`chrome-extension://${id}/settings.html`);
   await page.until("document.getElementById('redirect')?.textContent", "the settings page");
@@ -45,7 +24,6 @@ try {
     chrome.storage.session.set({ token: { value: "made-up", expiresAt: Date.now() + 3600000 } }),
   ]).then(() => 1)`);
   const events = () => worker.run("[...standIn.events.values()].filter((e) => e.status !== 'cancelled').map((e) => ({ day: e.start.date, title: e.summary }))");
-  const shots = process.env.SHOTS;
 
   const signIn = async () => {
     await check("redirect address", async () => {
@@ -229,6 +207,3 @@ try {
   await brave.stop();
   server.close();
 }
-const failed = results.filter((r) => !r.ok).length;
-console.log(`${results.length - failed} of ${results.length} passed`);
-process.exit(failed ? 1 : 0);

@@ -1,5 +1,6 @@
 import { indianDay } from "../core/dates.ts";
 import type { Candidate, Entry, Slot } from "../core/entry.ts";
+import { MAIN } from "../core/import.ts";
 import { languageName, nameOf, sayDay, SOURCE, tmdbLink } from "../core/events.ts";
 import { plain } from "../core/titles.ts";
 import { toBackup, toCsv } from "../store/backup.ts";
@@ -60,7 +61,7 @@ function row(e: Entry): HTMLLIElement {
     h("div", {},
       h("div", { class: "name" }, nameOf(e)),
       ...tags.map((t) => h("span", { class: "tag" }, t)),
-      e.asks ? h("div", { class: "note" }, e.asks, " ", h("button", { click: () => run({ do: "accept", id: e.id }) }, "Keep my version")) : null,
+      e.asks ? h("div", { class: "note" }, e.asks, " ", Object.values(e.events).some((r) => r.calendarId === MAIN && !r.kept) && h("button", { click: () => move(e) }, "Move my event"), " ", h("button", { click: () => run({ do: "accept", id: e.id }) }, "Keep my version")) : null,
       h("details", { open, toggle: (x) => void ((x.target as HTMLDetailsElement).open ? opened.add(e.id) : opened.delete(e.id)) }, h("summary", {}, "Change or see more"), more(e))));
 }
 
@@ -87,6 +88,13 @@ function more(e: Entry): HTMLElement {
       link(tmdbLink(e.id), "TMDB")),
     h("div", { class: "bar" }, "Wrong film?", name, h("button", { click: search }, "Search")), found,
     h("ul", { class: "soft" }, ...(Object.entries(e.dates) as [Slot, Entry["dates"][Slot]][]).map(([s, d]) => h("li", {}, `${SLOT[s]} date from ${SOURCE[d!.source]}, checked ${sayDay(d!.checkedAt.slice(0, 10) || d!.day)}`)), ...e.history.slice(-8).reverse().map((x) => h("li", {}, `${x.at ? sayDay(indianDay(x.at)) : ""}: ${x.what}`))));
+}
+
+// An imported event is in the user's own calendar, so Google asks for a wider permission each time.
+async function move(e: Entry) {
+  if (!confirm(`Move your own calendar event for ${nameOf(e)} to the new date? Google will ask for permission to change your main calendar.`)) return;
+  say("Working...");
+  say((await ask({ do: "move", id: e.id })).text);
 }
 
 async function run(action: object) {

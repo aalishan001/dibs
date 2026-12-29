@@ -29,6 +29,13 @@ const SEASON = /(?:[\s:,-]*)\b(?:season\s*(\d{1,2}|one|two|three|four|five|six|s
 const DATE_LIKE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b.*\d|\d.*\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\d{1,2}[./-]\d{1,2}[./-]\d{2}/i;
 const RELEASE_LINE = /\b(?:in|only in|only on)\s+(?:select\s+)?(?:cinemas|theat(?:re|er)s)\b|\breleas(?:es|ing)\b|\bstreaming\b|\bout (?:now|on)\b|\bpremieres\b|\bonly on\b/i;
 
+// Takes "S3" or "Season Three" out of a name.
+export function readSeason(text: string): { season?: number; rest: string } {
+  const m = SEASON.exec(text);
+  const season = m && (Number(m[1]) || NUMBER[m[1]?.toLowerCase() ?? ""] || Number(m[2]));
+  return { rest: text.replace(SEASON, " ").trim(), ...(season ? { season } : {}) };
+}
+
 function tidy(part: string): string {
   return part
     .replace(PHRASE, " ")
@@ -55,8 +62,8 @@ export function parseTitle(title: string, channel = "", description = ""): Parse
   else if (!isTrailer && SONG.test(text)) out.not = "song";
   else if (!isTrailer && !RELEASE_LINE.test(text)) out.not = "no trailer word";
 
-  const season = SEASON.exec(text);
-  if (season) out.season = Number(season[1]) || NUMBER[season[1]?.toLowerCase() ?? ""] || Number(season[2]);
+  const { season } = readSeason(text);
+  if (season) out.season = season;
   const year = /(?<!\d)(20[12]\d)(?!\d)/.exec(text);
   if (year) out.year = Number(year[1]);
   const language = Object.entries(noise.languages).find(([name]) => new RegExp(`(?:^|[|(\\[]|trailer|teaser|\\bin)\\s*(?:official\\s+)?${name}\\b`, "i").test(text) || new RegExp(`\\b${name}\\s+(?:official\\s+)?(?:trailer|teaser)`, "i").test(text));

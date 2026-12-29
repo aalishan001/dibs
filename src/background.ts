@@ -3,12 +3,14 @@ import type { Lookup } from "./core/match.ts";
 import { Plain } from "./core/plain.ts";
 import { forgetToken, freshToken, getToken, revoke } from "./google/auth.ts";
 import { googleCalendar } from "./google/calendar.ts";
+import { mainCalendar, WRITE } from "./google/main.ts";
 import { fromBackup, fromEvents } from "./store/backup.ts";
 import { alone, browserStore as store } from "./store/store.ts";
 import { tmdb } from "./tmdb/client.ts";
 import { cleanVideo } from "./video.ts";
 import { act, type Action } from "./work/actions.ts";
 import { claim, type Deps, type Outcome, retryPending, type Undo, undoClaim } from "./work/click.ts";
+import { moveOwn } from "./work/import.ts";
 import { sync } from "./work/sync.ts";
 
 // Keep the keys and the list away from the script that runs on YouTube.
@@ -57,6 +59,7 @@ type Message =
   | { do: "claim"; video: unknown; working: number }
   | { do: "undo" | "connect" | "disconnect" | "settings" | "sync" | "retry" | "rebuild" }
   | { do: "act"; action: Action }
+  | { do: "move"; id: string }
   | { do: "search"; name: string }
   | { do: "restore"; text: string };
 
@@ -75,6 +78,18 @@ async function answer(m: Message, fromPage: boolean): Promise<unknown> {
   if (m.do === "sync") return alone(() => sync(deps, (done, all) => void chrome.storage.session.set({ progress: { done, all } }))).finally(() => chrome.storage.session.remove("progress"));
   if (m.do === "retry") return alone(() => retryPending(deps));
   if (m.do === "act") return { text: await alone(() => act(m.action, deps)) };
+  if (m.do === "move") {
+    const { clientId, hint } = (await store.load()).settings;
+    if (!clientId) throw new Plain("Connect Google Calendar in Settings first.", "settings");
+    // The wider permission, for this one change. It is used here and then forgotten.
+    const token = await getToken({ clientId, silent: false, scope: WRITE, ...(hint ? { hint } : {}) });
+    return alone(async () => {
+      const { list } = await store.load();
+      const text = await moveOwn(list, m.id, mainCalendar(token.value), Date.now());
+      await store.save({ list });
+      return { text };
+    });
+  }
   if (m.do === "search") return { found: (await lookup.search(m.name, "any")).slice(0, 8) satisfies Candidate[] };
   if (m.do === "restore") {
     const back = fromBackup(m.text);

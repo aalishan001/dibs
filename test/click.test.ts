@@ -197,5 +197,5 @@ test("event ids use only the letters Google allows, and never clash", () => {
 
 test("settings from the test page carry over", () => {
   const d = migrate({ clientId: "c", tmdbKey: "k", calendarId: "cal", hint: "h", results: {} });
-  assert.deepEqual([d.version, d.settings, d.list, d.pending], [1, { clientId: "c", tmdbKey: "k", calendarId: "cal", hint: "h" }, {}, []]);
+  assert.deepEqual([d.version, d.settings, d.list, d.pending, d.imports], [1, { clientId: "c", tmdbKey: "k", calendarId: "cal", hint: "h" }, {}, [], []]);
 });

@@ -2,6 +2,7 @@
 import { indianDay, realDay } from "../core/dates.ts";
 import { decide } from "../core/decide.ts";
 import type { Candidate, Entry, Slot } from "../core/entry.ts";
+import { MAIN } from "../core/import.ts";
 import { applyDecision } from "../core/merge.ts";
 import { expectedOtt } from "../core/ott.ts";
 import type { Deps } from "./click.ts";
@@ -60,6 +61,11 @@ export async function act(a: Action, deps: Deps): Promise<string> {
     let guess = "";
     // The user moved an event: take its date as the right one, or let go of a deleted one.
     for (const [slot, r] of Object.entries(e.events) as [Slot, NonNullable<Entry["events"][Slot]>][]) {
+      if (r.calendarId === MAIN) {
+        const day = r.lastWritten.slice(0, 10); // our everyday permission can't look, but this is what it said
+        if (!r.kept && day !== e.dates[slot]?.day) e.dates[slot] = { day, precision: "day", status: "confirmed", source: "manual", checkedAt: at };
+        continue;
+      }
       const now = await deps.cal.get(r.calendarId, r.eventId);
       if (!now) { delete e.events[slot]; delete e.dates[slot]; continue; }
       const day = now.start?.date;

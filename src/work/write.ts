@@ -1,6 +1,7 @@
 // Keeps an entry's calendar events in step with its dates.
 import type { Entry, Slot } from "../core/entry.ts";
 import { eventId, eventText, eventTitle, fingerprint } from "../core/events.ts";
+import { MAIN } from "../core/import.ts";
 import { SLOTS } from "../core/merge.ts";
 import { type Cal, CalendarError, type EventInput, type GEvent } from "../google/calendar.ts";
 import type { Settings } from "../store/store.ts";
@@ -57,9 +58,9 @@ export async function writeEvents(entry: Entry, settings: Settings, cal: Cal, o:
     }
     const last = split(record.lastWritten);
     if (record.kept && d && d.day === last.day) return;
-    if (record.calendarId !== settings.calendarId && entry.origin === "import") {
+    if (record.calendarId === MAIN) {
       // An imported event in the main calendar. Moving it needs a wider permission, so only say so.
-      if (d && d.day !== last.day) entry.asks = `The date is now ${d.day}, but your own calendar event says ${last.day}.`;
+      if (d && !record.kept && d.day !== last.day) entry.asks = `The date is now ${d.day}, but your own calendar event is on ${last.day}.`;
       return;
     }
     const title = d ? eventTitle(entry, slot, d) : "";
