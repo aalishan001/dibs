@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Dibs settings</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="32.png">
+<header><img src="48.png" alt=""><h1>Dibs settings</h1><a href="list.html">My list</a></header>
+<p id="status" role="status" class="note" hidden></p>
+<p>Set this up once. What you type stays in this browser.</p>
+<label class="field">Google client id
+  <input id="clientId" autocomplete="off" spellcheck="false"></label>
+<p class="soft">When you make the client, use this redirect address: <code id="redirect"></code></p>
+<label class="field">TMDB "API Read Access Token"
+  <input id="tmdbKey" type="password" autocomplete="off"></label>
+<button id="connect" class="main">Connect Google Calendar</button>
+<details>
+  <summary>Advanced</summary>
+  <h2>Shortcuts</h2>
+  <p>Alt+T is the same as clicking the icon. Alt+L opens your list. Type <code>dibs</code> and a space in the address bar to search it. <button id="shortcuts">Change shortcuts</button></p>
+  <h2>Speed on this computer</h2>
+  <p id="speed" class="soft"></p>
+  <h2>After a reinstall</h2>
+  <p>If you have a backup, restore it from your list. Without one, paste the Dibs calendar's id here. It is in Google Calendar, under the calendar's settings, "Integrate calendar".</p>
+  <label class="field">Calendar id <input id="calendarId" autocomplete="off" spellcheck="false"></label>
+  <button id="rebuild">Rebuild my list from the Dibs calendar</button>
+  <h2>Disconnect</h2>
+  <p>Takes back the Google permission. Your calendar and your list stay.</p>
+  <button id="disconnect">Disconnect Google Calendar</button>
+</details>
+<footer>
+  <p>This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming platforms come from JustWatch, through TMDB.</p>
+</footer>
+<script type="module" src="settings.js"></script>
+</html>

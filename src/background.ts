@@ -1,49 +1,132 @@
-import { cleanVideo, readPlayer, type Video } from "./video.ts";
+import type { Candidate } from "./core/entry.ts";
+import type { Lookup } from "./core/match.ts";
+import { Plain } from "./core/plain.ts";
+import { forgetToken, freshToken, getToken, revoke } from "./google/auth.ts";
+import { googleCalendar } from "./google/calendar.ts";
+import { fromBackup, fromEvents } from "./store/backup.ts";
+import { alone, browserStore as store } from "./store/store.ts";
+import { tmdb } from "./tmdb/client.ts";
+import { cleanVideo } from "./video.ts";
+import { act, type Action } from "./work/actions.ts";
+import { claim, type Deps, type Outcome, retryPending, type Undo, undoClaim } from "./work/click.ts";
+import { sync } from "./work/sync.ts";
 
-// Keep saved settings away from the script that runs on YouTube.
+// Keep the keys and the list away from the script that runs on YouTube.
 chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
 
-export type Read = { from: "icon" | "button"; at: string; ms: number; video?: Video; error?: string };
+const films = async () => {
+  const { tmdbKey } = (await store.load()).settings;
+  if (!tmdbKey) throw new Plain("Add your TMDB key in Settings first.", "settings");
+  return tmdb(tmdbKey);
+};
+const lookup: Lookup = { search: async (...a) => (await films()).search(...a), details: async (c) => (await films()).details(c) };
+const cal = googleCalendar(async () => freshToken((await store.load()).settings), forgetToken);
+const deps: Deps = { now: Date.now, lookup, cal, store };
 
-async function keep(from: Read["from"], raw: unknown, ms: number, error = "the player gave no answer"): Promise<Read> {
-  const video = cleanVideo(raw);
-  const read: Read = { from, at: new Date().toISOString(), ms, ...(video ? { video } : { error }) };
-  const { reads = [] } = await chrome.storage.session.get("reads");
-  await chrome.storage.session.set({ reads: [...(reads as Read[]), read].slice(-10) });
-  return read;
-}
+type Reply = { text: string; tone?: Outcome["tone"]; undo?: boolean; act?: Outcome["act"] };
+const session = async <T>(key: string) => (await chrome.storage.session.get(key))[key] as T | undefined;
 
-// YouTube changes videos without reloading, so the browser never clears the
-// badge by itself and it would seem to belong to the next video.
-const clearing = new Map<number, ReturnType<typeof setTimeout>>();
-async function badge(tabId: number, text: string) {
-  clearTimeout(clearing.get(tabId));
-  await chrome.action.setBadgeText({ tabId, text });
-  clearing.set(tabId, setTimeout(() => {
-    clearing.delete(tabId);
-    chrome.action.setBadgeText({ tabId, text: "" }).catch(() => {}); // the tab may be closed by now
-  }, 3000));
-}
-
-// The toolbar icon may look into the page because of activeTab.
-chrome.action.onClicked.addListener(async (tab) => {
-  if (!tab.id || !tab.url?.startsWith("https://www.youtube.com/watch")) return void chrome.runtime.openOptionsPage();
+async function onClaim(raw: unknown, working: number): Promise<Reply> {
   const start = performance.now();
-  let raw: unknown;
-  let error: string | undefined;
-  try {
-    const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: readPlayer });
-    raw = frame?.result;
-  } catch (e) {
-    error = String(e instanceof Error ? e.message : e).slice(0, 200);
-  }
-  const read = await keep("icon", raw, Math.round(performance.now() - start), error);
-  await badge(tab.id, read.video ? "ok" : "!");
-});
+  const video = cleanVideo(raw);
+  if (!video) return { text: "Couldn't read this video. Reload the page and try again.", tone: "bad" };
+  const { undo, ...rest } = await alone(() => claim(video, deps));
+  await chrome.storage.session.set({ undo: undo ?? null });
+  const { times = [] } = await chrome.storage.local.get("times");
+  if (rest.tone === "good") await chrome.storage.local.set({ times: [...(times as number[][]), [Math.round(working), Math.round(performance.now() - start)]].slice(-200) });
+  // It works again, so try the clicks that didn't get through before.
+  if (rest.tone !== "bad") void alone(async () => { if ((await store.load()).pending.length) await retryPending(deps); });
+  return { ...rest, ...(undo ? { undo: true } : {}) };
+}
 
-// A click on the button gives no such access, so the page's own reader sends the video.
-chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (sender.id !== chrome.runtime.id || !sender.tab) return;
-  keep("button", message?.raw, Number(message?.ms) || 0).then(reply);
+async function connect(): Promise<Reply> {
+  const { settings } = await store.load();
+  if (!settings.clientId) return { text: "Add your Google client id in Settings first.", act: "settings" };
+  await getToken({ clientId: settings.clientId, silent: false, ...(settings.hint ? { hint: settings.hint } : {}) });
+  return alone(async () => {
+    const now = (await store.load()).settings;
+    if (!now.calendarId || !(await cal.hasCalendar(now.calendarId))) await store.save({ settings: { ...now, calendarId: await cal.makeCalendar() } });
+    const { done } = await retryPending(deps);
+    return { text: done.length ? `Connected. ${done.length === 1 ? done[0]!.text : `${done.length} saved clicks went through.`}` : "Connected to Google Calendar.", tone: "good" as const };
+  });
+}
+
+const open = (page: string) => chrome.tabs.create({ url: chrome.runtime.getURL(page) });
+
+type Message =
+  | { do: "claim"; video: unknown; working: number }
+  | { do: "undo" | "connect" | "disconnect" | "settings" | "sync" | "retry" | "rebuild" }
+  | { do: "act"; action: Action }
+  | { do: "search"; name: string }
+  | { do: "restore"; text: string };
+
+async function answer(m: Message, fromPage: boolean): Promise<unknown> {
+  // The script on YouTube may only ask for these. The rest belongs to our own pages.
+  if (m.do === "claim") return onClaim(m.video, Number(m.working) || 0);
+  if (m.do === "connect") return connect();
+  if (m.do === "settings") return void (await open("settings.html"));
+  if (m.do === "undo") {
+    const undo = await session<Undo>("undo");
+    await chrome.storage.session.remove("undo");
+    return undo ? alone(() => undoClaim(undo, deps)) : { text: "Too late to undo. You can still change it in your list." };
+  }
+  if (!fromPage) return { text: "Not allowed." };
+  if (m.do === "disconnect") { await revoke(); return { text: "Disconnected. Your calendar and list stay as they are." }; }
+  if (m.do === "sync") return alone(() => sync(deps, (done, all) => void chrome.storage.session.set({ progress: { done, all } }))).finally(() => chrome.storage.session.remove("progress"));
+  if (m.do === "retry") return alone(() => retryPending(deps));
+  if (m.do === "act") return { text: await alone(() => act(m.action, deps)) };
+  if (m.do === "search") return { found: (await lookup.search(m.name, "any")).slice(0, 8) satisfies Candidate[] };
+  if (m.do === "restore") {
+    const back = fromBackup(m.text);
+    return alone(async () => {
+      const { list, settings } = await store.load();
+      // What is in the list now wins over the file.
+      await store.save({ list: { ...back.list, ...list }, settings: { ...settings, ...(settings.calendarId || !back.calendarId ? {} : { calendarId: back.calendarId }) } });
+      return { text: `${Object.keys(back.list).length} titles restored${back.skipped ? `, ${back.skipped} skipped because they were damaged` : ""}.` };
+    });
+  }
+  if (m.do === "rebuild") {
+    return alone(async () => {
+      const { list, settings } = await store.load();
+      if (!settings.calendarId) return { text: "There is no Dibs calendar yet." };
+      const found = fromEvents(await cal.all(settings.calendarId), settings.calendarId, new Date().toISOString());
+      await store.save({ list: { ...found, ...list } });
+      const added = Object.keys(found).filter((id) => !list[id]).length;
+      return { text: `${added} ${added === 1 ? "title" : "titles"} brought back from the calendar.` };
+    });
+  }
+}
+
+chrome.runtime.onMessage.addListener((message: Message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || typeof message?.do !== "string") return;
+  const fromPage = !!sender.url?.startsWith(chrome.runtime.getURL(""));
+  answer(message, fromPage).then(reply, (e) => reply({ text: e instanceof Error ? e.message : "Something went wrong.", tone: "bad", ...(e instanceof Plain && e.act ? { act: e.act } : {}) }));
   return true; // the reply comes later
 });
+
+// The toolbar icon and its shortcut: press the button on a video, open the list anywhere else.
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab.id || !tab.url?.startsWith("https://www.youtube.com/watch")) return void open("list.html");
+  const target = { tabId: tab.id };
+  const press = () => chrome.tabs.sendMessage(tab.id!, "press");
+  try {
+    await press();
+  } catch {
+    // This tab was open before Dibs was installed or updated, so its scripts aren't there yet.
+    await chrome.scripting.executeScript({ target, world: "MAIN", files: ["reader.js"] });
+    await chrome.scripting.executeScript({ target, files: ["youtube.js"] });
+    await press();
+  }
+});
+
+const MENU: Record<string, [string, string]> = { list: ["Open my list", "list.html"], sync: ["Sync now", "list.html#sync"], import: ["Import from my calendar", "import.html"], settings: ["Settings", "settings.html"] };
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  chrome.contextMenus.removeAll(() => {
+    for (const [id, [title]] of Object.entries(MENU)) chrome.contextMenus.create({ id, title, contexts: ["action"] });
+  });
+  if (reason === "install") void open("settings.html");
+});
+chrome.contextMenus.onClicked.addListener((info) => { const item = MENU[String(info.menuItemId)]; if (item) void open(item[1]); });
+chrome.commands.onCommand.addListener((name) => { const item = MENU[name]; if (item) void open(item[1]); });
+chrome.omnibox.setDefaultSuggestion({ description: "Open my Dibs list" });
+chrome.omnibox.onInputEntered.addListener((text) => void open(`list.html#q=${encodeURIComponent(text.slice(0, 100))}`));

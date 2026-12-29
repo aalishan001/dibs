@@ -1,6 +1,6 @@
 // Starts a real Brave with a throwaway profile and talks to it over a pipe.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -58,8 +58,9 @@ export async function startBrave(headless: boolean) {
       input.write(JSON.stringify({ id, method, params, sessionId }) + "\0");
     });
 
-  async function open(url: string) {
-    const { targetId } = await send("Target.createTarget", { url });
+  const open = async (url: string) => attach((await send("Target.createTarget", { url })).targetId);
+
+  async function attach(targetId: string) {
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const run = async (expression: string) => {
       const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId);
@@ -69,7 +70,8 @@ export async function startBrave(headless: boolean) {
     const until = async (expression: string, what: string, ms = 20_000) => {
       const end = Date.now() + ms;
       for (;;) {
-        const v = await run(expression).catch(() => undefined);
+        // The page may be loading, so errors are waited out. A mistake in the test itself is not.
+        const v = await run(expression).catch((e) => { if (/SyntaxError/.test(e.message)) throw e; });
         if (v) return v;
         if (Date.now() > end) throw new Error(`gave up waiting for: ${what}`);
         await new Promise((r) => setTimeout(r, 150));
@@ -78,14 +80,34 @@ export async function startBrave(headless: boolean) {
     // A real mouse click in the middle of an element, not a scripted one.
     // "during" runs between the button going down and coming up.
     const click = async (selector: string, during?: string) => {
-      const at = await run(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+      // Like a person, wait until it is drawn and has stopped moving.
+      const spot = `(() => { const b = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return b?.width ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null; })()`;
+      let at = await until(spot, `${selector} to be drawn`);
+      for (let still = 0; still < 3; ) {
+        await new Promise((r) => setTimeout(r, 60));
+        const now = await until(spot, `${selector} to be drawn`);
+        still = now.x === at.x && now.y === at.y ? still + 1 : 0;
+        at = now;
+      }
       for (const type of ["mousePressed", "mouseReleased"]) {
         await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 }, sessionId);
         if (during && type === "mousePressed") await run(during);
       }
     };
     const front = () => send("Page.bringToFront", {}, sessionId);
-    return { targetId, sessionId, run, until, click, front };
+    const shot = async (file: string) => writeFileSync(file, Buffer.from((await send("Page.captureScreenshot", { format: "png" }, sessionId)).data, "base64"));
+    return { targetId, sessionId, run, until, click, front, shot };
+  }
+
+  // The extension's background script. Staying attached also keeps it awake.
+  async function background(id: string) {
+    for (let i = 0; i < 50; i++) {
+      const { targetInfos } = await send("Target.getTargets", { filter: [{ type: "service_worker" }] });
+      const found = targetInfos.find((t: any) => t.url.startsWith(`chrome-extension://${id}/`));
+      if (found) return attach(found.targetId);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error("the background script never started");
   }
 
   async function stop() {
@@ -95,5 +117,5 @@ export async function startBrave(headless: boolean) {
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 
-  return { send, open, stop, version: (await send("Browser.getVersion")).product as string };
+  return { send, open, background, stop, version: (await send("Browser.getVersion")).product as string };
 }

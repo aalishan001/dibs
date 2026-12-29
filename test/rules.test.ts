@@ -14,7 +14,7 @@ test("text never becomes HTML or code", () => {
 
 test("the manifest asks for exactly the agreed permissions", () => {
   const m = JSON.parse(readFileSync(new URL("manifest.json", src), "utf8"));
-  assert.deepEqual(m.permissions.toSorted(), ["activeTab", "identity", "scripting", "storage"]);
+  assert.deepEqual(m.permissions.toSorted(), ["activeTab", "contextMenus", "identity", "scripting", "storage"]);
   assert.equal(m.host_permissions, undefined);
   assert.deepEqual([...new Set(m.content_scripts.flatMap((c: any) => c.matches))], ["https://www.youtube.com/*"]);
 });

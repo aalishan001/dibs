@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>My Dibs list</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="32.png">
+<header><img src="48.png" alt=""><h1>My list</h1><button id="sync" class="main">Sync now</button><a href="import.html">Import</a><a href="settings.html">Settings</a></header>
+<div id="status" role="status" class="note" hidden></div>
+<div id="tabs" class="bar tabs" role="tablist"></div>
+<div class="bar">
+  <input id="q" type="search" placeholder="Search by name" aria-label="Search by name">
+  <select id="kind" aria-label="Movie or series"></select>
+  <select id="where" aria-label="Theatre or streaming"></select>
+  <select id="platform" aria-label="Platform"></select>
+  <select id="language" aria-label="Language"></select>
+  <select id="month" aria-label="Month"></select>
+</div>
+<ul id="list" class="list"></ul>
+<h2>Backup</h2>
+<p class="soft">This list lives in this browser. Uninstalling Dibs deletes it, so save a backup now and then.</p>
+<div class="bar"><button id="backup">Save a backup</button><button id="restore">Restore a backup</button><button id="csv">Save as a spreadsheet (CSV)</button><input id="file" type="file" accept=".json,application/json" hidden></div>
+<footer>
+  <p>This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming platforms come from JustWatch, through TMDB.</p>
+</footer>
+<script type="module" src="list.js"></script>
+</html>

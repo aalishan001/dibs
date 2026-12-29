@@ -7,12 +7,12 @@ rmSync("dist", { recursive: true, force: true });
 mkdirSync("dist");
 const shared = { outdir: "dist", entryNames: "[name]", bundle: true, minify: true, target: "chrome120", logLevel: "warning" } as const;
 await Promise.all([
-  build({ ...shared, format: "esm", entryPoints: ["src/background.ts", "src/pages/proof.ts"] }),
+  build({ ...shared, format: "esm", entryPoints: ["src/background.ts", "src/pages/settings.ts", "src/pages/list.ts", "src/pages/import.ts"] }),
   // Wrapped, so nothing here can clash with YouTube's own names.
   build({ ...shared, format: "iife", entryPoints: ["src/youtube.ts", "src/reader.ts"] }),
 ]);
 copyFileSync("src/manifest.json", "dist/manifest.json");
-copyFileSync("src/pages/proof.html", "dist/proof.html");
+for (const file of readdirSync("src/pages").filter((f) => /\.(html|css)$/.test(f))) copyFileSync(`src/pages/${file}`, `dist/${file}`);
 for (const size of [16, 32, 48, 128]) copyFileSync(`src/icons/${size}.png`, `dist/${size}.png`);
 
 const files = readdirSync("dist").map((name) => ({ name, bytes: readFileSync(`dist/${name}`) }));

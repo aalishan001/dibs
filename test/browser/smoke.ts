@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { startBrave } from "./brave.ts";
+import { standIns } from "./standins.ts";
 
 const results: { ok: boolean; name: string; detail: string }[] = [];
 async function check(name: string, work: () => Promise<string>) {
@@ -33,10 +34,18 @@ const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const brave = await startBrave(!process.env.HEADED);
 console.log(brave.version);
 try {
-  const { id } = await brave.send("Extensions.loadUnpacked", { path: resolve("dist") });
+  const { id } = await brave.send("Extensions.loadUnpacked", { path: resolve(process.env.DIST ?? "dist") });
   await check("the extension id is fixed", async () => { must(id === expectedId, `${id} is not ${expectedId}`); return id; });
-  const page = await brave.open(`chrome-extension://${id}/proof.html`);
-  await page.until("document.getElementById('redirect')?.textContent", "the proof page");
+  const page = await brave.open(`chrome-extension://${id}/settings.html`);
+  await page.until("document.getElementById('redirect')?.textContent", "the settings page");
+  const worker = await brave.background(id);
+  await worker.run(`(${standIns})()`);
+  await page.run(`Promise.all([
+    chrome.storage.local.set({ version: 1, settings: { clientId: "made-up", tmdbKey: "made-up" } }),
+    chrome.storage.session.set({ token: { value: "made-up", expiresAt: Date.now() + 3600000 } }),
+  ]).then(() => 1)`);
+  const events = () => worker.run("[...standIn.events.values()].filter((e) => e.status !== 'cancelled').map((e) => ({ day: e.start.date, title: e.summary }))");
+  const shots = process.env.SHOTS;
 
   const signIn = async () => {
     await check("redirect address", async () => {
@@ -44,7 +53,7 @@ try {
       must(url === `https://${id}.chromiumapp.org/`, url);
       return url;
     });
-    // Counts new windows while a sign-in runs, the same way the proof page does.
+    // Counts new windows while a sign-in runs, so none can go unnoticed.
     const flow = (path: string, options: string) => page.run(`(async () => {
       let windows = 0; const count = () => { windows++; };
       chrome.windows.onCreated.addListener(count);
@@ -84,66 +93,135 @@ try {
   });
 
   const youtube = async () => {
-    const tab = await brave.open("https://www.youtube.com/results?search_query=official+trailer+2027");
+    const tab = await brave.open("https://www.youtube.com/results?search_query=official+trailer+hindi+film+2027");
     await tab.front(); // YouTube draws nothing in a tab that was never visible
-    const watchId = `new URL(location.href).pathname === "/watch" && new URL(location.href).searchParams.get("v")`;
-    const pressed = async (previous: string) => {
-      const now = await tab.until(`(() => { const v = ${watchId}; return v && v !== "${previous}" && document.getElementById("dibs-button") && document.getElementById("movie_player")?.getPlayerResponse?.()?.videoDetails?.videoId === v && v; })()`, "a new video with the button on it");
-      const before = await page.run("chrome.storage.session.get('reads').then((s) => s.reads?.length ?? 0)");
-      await tab.run("document.getElementById('dibs-button').click()"); // scripted, so it must be ignored
-      await tab.click("#dibs-button");
-      const read = await page.until(`chrome.storage.session.get('reads').then((s) => (s.reads?.length ?? 0) > ${before} && s.reads.at(-1))`, "the read to arrive", 5000);
-      must(await page.run("chrome.storage.session.get('reads').then((s) => s.reads.length)") === before + 1, "a scripted click was counted");
-      must(read.video, `the button could not read the video: ${read.error}`);
-      must(read.video.id === now, `read ${read.video.id}, the address says ${now}`);
-      must(read.video.title && read.video.channel && read.video.published, "a field is empty");
-      const stale = await tab.run("window.ytInitialPlayerResponse?.videoDetails?.videoId ?? 'missing'");
-      return { id: now as string, detail: `id matches, description ${read.video.description.length} characters, published ${read.video.published}, ${read.ms} ms, the page's global says ${stale === now ? "the same" : stale === "missing" ? "nothing" : "an older video"}` };
+    const address = `(location.pathname === "/watch" && new URL(location.href).searchParams.get("v"))`;
+    const message = "(document.getElementById('dibs-message')?.innerText ?? '')";
+    const playing = (previous: string) => tab.until(`(() => { const v = ${address}; return v && v !== "${previous}" && document.querySelector("ytd-watch-metadata #owner #dibs-button") && document.getElementById("movie_player")?.getPlayerResponse?.()?.videoDetails?.videoId === v && v; })()`, "a new video with the button under it");
+    const press = async (during?: string) => {
+      await tab.run("document.getElementById('dibs-message')?.remove(), 1");
+      await tab.run("window.hits ||= (['pointerdown', 'click'].forEach((t) => addEventListener(t, (e) => { if (e.isTrusted) hits.push(`${t} ${e.target.tagName}#${e.target.id} at ${e.clientX},${e.clientY}`); }, true)), []), 1");
+      await tab.click("#dibs-button", during);
+      try {
+        return (await tab.until(`document.getElementById("dibs-button").innerText === "Dibs" && ${message}`, "the message after a click", 5000)) as string;
+      } catch (e) {
+        const state = await tab.run(`(() => { const b = document.getElementById("dibs-button"); const r = b.getBoundingClientRect(); const u = document.elementFromPoint(r.x + 42, r.y + 18); return JSON.stringify({ says: b.innerText, x: r.x, y: r.y, w: r.width, page: [innerWidth, innerHeight], under: u && u.tagName + "#" + u.id, visible: document.visibilityState, focus: document.hasFocus(), hits: window.hits.slice(-4) }); })()`);
+        throw new Error(`${(e as Error).message}. ${state} calls ${await worker.run("standIn.calls.length")}`);
+      }
     };
+    const trailer = `[...document.querySelectorAll("ytd-video-renderer a#video-title")].find((a) => a.href.includes("/watch?v=") && /official (trailer|teaser)/i.test(a.title) && !/trailers|upcoming|best|song|reaction/i.test(a.title))`;
     let first = "";
-    await check("reads the video after clicking from search", async () => {
-      await tab.until("!!document.querySelector('ytd-video-renderer a#video-title')", "search results");
-      await tab.run("document.querySelector('ytd-video-renderer a#video-title').click()");
-      const r = await pressed("");
-      first = r.id;
-      return r.detail;
+    await check("one click on a trailer: the message, and two events", async () => {
+      await tab.until(`!!${trailer}`, "search results");
+      await tab.run(`${trailer}.click()`);
+      first = await playing("");
+      await tab.run("document.getElementById('dibs-button').click()"); // scripted, so it must be ignored
+      must((await worker.run("standIn.calls.length")) === 0, "a scripted click was counted");
+      const said = await press();
+      if (shots) await tab.shot(`${shots}/click.png`);
+      const made = await events();
+      must(/^Dibs on /.test(said) && /Undo/.test(said), said);
+      must(made.length === 2 && /Theatres$/.test(made[0].title) && /OTT \(expected\)$/.test(made[1].title), JSON.stringify(made));
+      const calls = await worker.run("standIn.calls.length");
+      must(calls <= 6, `${calls} network calls`);
+      const list = await page.run("chrome.storage.local.get('list').then((s) => Object.values(s.list))");
+      must(list.length === 1 && list[0].videos[0] === first, "the entry is not for the open video");
+      return `${made.length} events, ${calls} network calls`;
     });
-    await check("reads the right video after moving to another", async () => {
-      must(first, "the first video never opened");
+    await check("the button says working within 100 ms", async () => {
+      const took = await page.run("chrome.storage.local.get('times').then((s) => s.times[0])");
+      must(took[0] < 100, `${took[0]} ms`);
+      return `${took[0]} ms, then ${took[1]} ms with stand-ins answering at once`;
+    });
+    await check("a second click makes nothing new", async () => {
+      const said = await press();
+      must(/^You already have /.test(said), said);
+      must((await events()).length === 2, "there is a duplicate");
+      return "no duplicate";
+    });
+    await check("the toolbar icon does the same on the next video", async () => {
       const link = `[...document.querySelectorAll('#secondary a[href^="/watch?v="]')].find((a) => !a.href.includes("${first}") && !a.href.includes("list="))`;
       await tab.until(`!!${link}`, "suggested videos");
       await tab.run(`${link}.click()`);
-      return (await pressed(first)).detail;
+      const second = await playing(first);
+      await tab.run("document.getElementById('dibs-message')?.remove(), 1");
+      const url = await tab.run("location.href");
+      const { targetInfos } = await brave.send("Target.getTargets", { filter: [{ type: "tab" }] });
+      const target = targetInfos.find((t: any) => t.url === url);
+      must(target, "the video's tab was not found");
+      await brave.send("Extensions.triggerAction", { id, targetId: target.targetId });
+      const said = await tab.until(message, "the message after the icon", 8000) as string;
+      const about = await worker.run(`chrome.storage.local.get("list").then((s) => Object.values(s.list).some((e) => e.videos.includes("${second}")))`);
+      must(about || /doesn't look like a trailer/.test(said), `the click was for another video: ${said}`);
+      return about ? "saved the open video" : "the open video is not a trailer, and it said so";
+    });
+    await check("undo takes the events away again", async () => {
+      const from = await tab.run(address);
+      await tab.run("history.back()");
+      await playing(from);
+      const list = await page.run("chrome.storage.local.get('list').then((s) => Object.keys(s.list))");
+      for (const one of list) must((await page.run(`chrome.runtime.sendMessage({ do: "act", action: { do: "remove", id: ${JSON.stringify(one)} } })`)).text === "Removed.", "could not empty the list");
+      must((await events()).length === 0, "events were left behind");
+      must(/^Dibs on /.test(await press()), "the click after removing did not work");
+      must((await events()).length === 2, "the events did not come back");
+      await tab.click("#dibs-message button");
+      await tab.until(`${message} === "Undone."`, "Undone", 5000).catch(async (e) => { throw new Error(`${e.message}. ${await tab.run(`JSON.stringify([${message}, window.hits.slice(-4)])`)}`); });
+      must((await events()).length === 0, "undo left events behind");
+      return "2 events made, 2 taken away";
+    });
+    await check("offline: a plain reason, and the click goes through later", async () => {
+      await worker.run("standIn.down = true, 1");
+      const said = await press();
+      must(/Couldn't reach TMDB\. Your click is saved\./.test(said), said);
+      await worker.run("standIn.down = false, 1");
+      const r = await page.run("chrome.runtime.sendMessage({ do: 'retry' })");
+      must(r.left === 0 && (await events()).length === 2, JSON.stringify(r));
+      return "saved, then retried";
     });
     await check("a click isn't lost when YouTube finishes loading in the middle of it", async () => {
       const times = 20;
-      // Counts the moment of each read, because the list itself keeps only the last ten.
-      const last = "chrome.storage.session.get('reads').then((s) => s.reads?.at(-1)?.at ?? 'none')";
       for (let i = 1; i <= times; i++) {
-        const before = await page.run(last);
-        await tab.click("#dibs-button", "document.dispatchEvent(new CustomEvent('yt-navigate-finish')), 1");
-        await page.until(`${last}.then((at) => at !== "${before}")`, `read ${i} of ${times} to arrive`, 3000);
+        const said = await press("document.dispatchEvent(new CustomEvent('yt-navigate-finish')), 1");
+        must(/^You already have /.test(said), `click ${i}: ${said}`);
       }
       return `${times} of ${times} arrived`;
     });
-    await check("reads the video from the toolbar icon", async () => {
-      const before = await page.run("chrome.storage.session.get('reads').then((s) => s.reads?.at(-1)?.at ?? 'none')");
-      const address = await tab.run("location.href");
+    await check("a click counts when the page moves the button in the middle of it", async () => {
+      const said = await press("document.querySelector('ytd-watch-metadata').style.paddingTop = '60px', 1");
+      await tab.run("document.querySelector('ytd-watch-metadata').style.paddingTop = '', 1");
+      must(/^You already have /.test(said), said);
+      return "counted";
+    });
+    await check("a tab that was open before an update still works from the icon", async () => {
+      await tab.run("document.getElementById('dibs-button').remove(), 1");
+      const url = await tab.run("location.href");
+      // Leaves the page without our script, as if Dibs had just been installed.
+      await worker.run("chrome.scripting.getRegisteredContentScripts().then(() => 1)");
       const { targetInfos } = await brave.send("Target.getTargets", { filter: [{ type: "tab" }] });
-      const target = targetInfos.find((t: any) => t.url === address);
-      must(target, "the video's tab was not found");
-      await brave.send("Extensions.triggerAction", { id, targetId: target.targetId });
-      const read = await page.until(`chrome.storage.session.get('reads').then((s) => s.reads?.at(-1)?.at !== "${before}" && s.reads.at(-1))`, "the read to arrive", 5000);
-      must(read.from === "icon" && read.video && read.video.id === read.video.addressId, JSON.stringify(read).slice(0, 300));
-      return `id matches, ${read.ms} ms`;
+      await brave.send("Extensions.triggerAction", { id, targetId: targetInfos.find((t: any) => t.url === url).targetId });
+      const said = await tab.until(message, "the message without a button", 8000);
+      return `works without the button: ${/^You already have/.test(said as string) ? "same film found" : "message shown"}`;
     });
-    await check("the icon's ok goes away, so it can't seem to belong to the next video", async () => {
-      const badges = "chrome.tabs.query({}).then((all) => Promise.all(all.map((t) => chrome.action.getBadgeText({ tabId: t.id })))).then((b) => b.join(''))";
-      await page.until(`${badges}.then((b) => b === "ok")`, "the ok to show", 2000);
-      const start = Date.now();
-      await page.until(`${badges}.then((b) => b === "")`, "the ok to go away", 6000);
-      return `gone after about ${((Date.now() - start) / 1000).toFixed(1)} s`;
+    await check("the list shows it, and a date set by hand moves the event", async () => {
+      const list = await brave.open(`chrome-extension://${id}/list.html`);
+      await list.until("document.querySelectorAll('#list .name').length === 1", "one title in the list");
+      if (shots) await list.shot(`${shots}/list.png`);
+      await list.run("(() => { document.querySelector('details').open = true; const d = document.querySelector('input[type=date]'); d.value = '2027-06-11'; d.nextElementSibling.click(); })()");
+      await list.until("document.getElementById('status').textContent === 'Saved.'", "Saved");
+      must((await events()).some((e: any) => e.day === "2027-06-11"), "the event did not move");
+      await list.run("document.getElementById('sync').click()");
+      await list.until("/still waiting/.test(document.getElementById('status').textContent)", "the sync summary");
+      must((await events()).some((e: any) => e.day === "2027-06-11"), "sync undid a date set by hand");
+      return await list.run("document.getElementById('status').textContent");
     });
+    await check("the script on YouTube can't reach the keys or the list", async () => {
+      const { frameTree } = await brave.send("Page.getFrameTree", {}, tab.sessionId);
+      must(frameTree.frame.url.includes("youtube.com"), frameTree.frame.url);
+      const seen = await tab.run("typeof chrome === 'object' && !!chrome.storage");
+      must(!seen, "the page can see chrome.storage");
+      return "no storage in the page";
+    });
+    if (shots) { await page.front(); await page.shot(`${shots}/settings.png`); }
   };
 
   await Promise.all([signIn(), apis(), youtube()]);

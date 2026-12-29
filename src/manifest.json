@@ -13,9 +13,10 @@
   },
   "permissions": [
     "activeTab",
+    "contextMenus",
+    "identity",
     "scripting",
-    "storage",
-    "identity"
+    "storage"
   ],
   "background": {
     "service_worker": "background.js",
@@ -29,19 +30,10 @@
     }
   },
   "options_ui": {
-    "page": "proof.html",
+    "page": "settings.html",
     "open_in_tab": true
   },
   "content_scripts": [
-    {
-      "matches": [
-        "https://www.youtube.com/*"
-      ],
-      "js": [
-        "youtube.js"
-      ],
-      "run_at": "document_idle"
-    },
     {
       "matches": [
         "https://www.youtube.com/*"
@@ -51,6 +43,34 @@
       ],
       "run_at": "document_idle",
       "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "youtube.js"
+      ],
+      "run_at": "document_idle"
     }
-  ]
+  ],
+  "omnibox": {
+    "keyword": "dibs"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+T"
+      }
+    },
+    "list": {
+      "suggested_key": {
+        "default": "Alt+L"
+      },
+      "description": "Open my list"
+    },
+    "sync": {
+      "description": "Sync now"
+    }
+  }
 }

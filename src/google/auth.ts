@@ -1,5 +1,7 @@
 // Google sign-in, token flow. Nothing long-lived is stored: the one-hour token
 // sits in storage.session, which is memory only.
+import { Plain } from "../core/plain.ts";
+
 export const SCOPE = "https://www.googleapis.com/auth/calendar.app.created";
 
 export type Token = { value: string; expiresAt: number };
@@ -54,4 +56,30 @@ export async function getToken(o: { clientId: string; silent: boolean; patient?:
 
 export async function savedToken(): Promise<Token | undefined> {
   return (await chrome.storage.session.get("token")).token as Token | undefined;
+}
+
+// A token that works now: the saved one, or a new one fetched without any window.
+let renewing: Promise<string> | undefined;
+export async function freshToken(o: { clientId?: string; hint?: string }): Promise<string> {
+  const saved = await savedToken();
+  if (saved && saved.expiresAt - Date.now() > 60_000) return saved.value;
+  if (!o.clientId) throw new Plain("Connect Google Calendar in Settings first.", "settings");
+  const clientId = o.clientId;
+  const hint = o.hint ? { hint: o.hint } : {};
+  renewing ??= getToken({ clientId, silent: true, ...hint })
+    .catch(() => getToken({ clientId, silent: true, patient: true, ...hint }))
+    .then((t) => t.value)
+    .catch(() => {
+      throw navigator.onLine ? new Plain("Google sign-in expired. Click to reconnect.", "connect") : new Plain("You're offline.");
+    })
+    .finally(() => { renewing = undefined; });
+  return renewing;
+}
+export const forgetToken = () => chrome.storage.session.remove("token");
+
+// Takes back the permission at Google's end too.
+export async function revoke(): Promise<void> {
+  const t = await savedToken();
+  await forgetToken();
+  if (t) await fetch("https://oauth2.googleapis.com/revoke", { method: "POST", body: new URLSearchParams({ token: t.value }) }).catch(() => {});
 }

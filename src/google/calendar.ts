@@ -3,7 +3,7 @@ const API = "https://www.googleapis.com/calendar/v3";
 export class CalendarError extends Error {
   status: number;
   constructor(status: number, reason: string) {
-    super(`Google Calendar answered ${status}${reason ? ` (${reason})` : ""}`);
+    super(status === 0 ? "Couldn't reach Google Calendar." : `Google Calendar answered ${status}${reason ? ` (${reason})` : ""}.`);
     this.status = status;
   }
 }
@@ -14,7 +14,7 @@ export async function call<T>(token: string, method: string, path: string, body?
     headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(10_000),
-  });
+  }).catch(() => { throw new CalendarError(0, ""); });
   if (res.status === 204) return undefined as T;
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new CalendarError(res.status, String(json?.error?.errors?.[0]?.reason ?? "").slice(0, 80));
@@ -27,6 +27,17 @@ export function nextDay(day: string): string {
   return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
 }
 
+export type GEvent = {
+  id: string;
+  status?: string;
+  summary?: string;
+  description?: string;
+  start?: { date?: string; dateTime?: string };
+  end?: { date?: string; dateTime?: string };
+  creator?: { email?: string };
+  htmlLink?: string;
+  extendedProperties?: { private?: Record<string, string> };
+};
 export type EventInput = { id: string; title: string; day: string; description: string; hidden: Record<string, string> };
 
 export function eventBody(e: EventInput) {
@@ -43,16 +54,70 @@ export function eventBody(e: EventInput) {
   };
 }
 
-// The narrow permission can't list calendars, so the id has to be remembered.
-export async function ensureCalendar(token: string, knownId?: string): Promise<{ id: string; made: boolean }> {
-  if (knownId) {
+export type Cal = {
+  makeCalendar(): Promise<string>;
+  hasCalendar(id: string): Promise<boolean>;
+  get(calendarId: string, id: string): Promise<GEvent | null>; // null if it's gone
+  put(calendarId: string, e: EventInput): Promise<GEvent>; // makes it, or brings back a deleted one
+  patch(calendarId: string, id: string, change: Partial<Pick<EventInput, "title" | "day" | "description">>): Promise<GEvent>;
+  remove(calendarId: string, id: string): Promise<void>;
+  all(calendarId: string): Promise<GEvent[]>;
+};
+
+const gone = (e: unknown) => e instanceof CalendarError && (e.status === 404 || e.status === 410);
+
+// The token is asked for only when a call is really made. If Google no longer
+// accepts it, "forget" drops it and the call is tried once more with a new one.
+export function googleCalendar(token: () => Promise<string>, forget: () => Promise<void> = async () => {}): Cal {
+  const ask = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
     try {
-      await call(token, "GET", `/calendars/${encodeURIComponent(knownId)}`);
-      return { id: knownId, made: false };
+      return await call<T>(await token(), method, path, body);
     } catch (e) {
-      if (!(e instanceof CalendarError) || (e.status !== 404 && e.status !== 410)) throw e;
+      if (!(e instanceof CalendarError) || e.status !== 401) throw e;
+      await forget();
+      return call<T>(await token(), method, path, body);
     }
-  }
-  const made = await call<{ id: string }>(token, "POST", "/calendars", { summary: "Dibs", timeZone: "Asia/Kolkata" });
-  return { id: made.id, made: true };
+  };
+  const events = (calendarId: string, id = "") => `/calendars/${encodeURIComponent(calendarId)}/events${id ? `/${encodeURIComponent(id)}` : ""}`;
+  return {
+    // The narrow permission can't list calendars, so the caller has to remember the id.
+    makeCalendar: async () => (await ask<{ id: string }>("POST", "/calendars", { summary: "Dibs", timeZone: "Asia/Kolkata" })).id,
+    hasCalendar: async (id) => ask("GET", `/calendars/${encodeURIComponent(id)}`).then(() => true, (e) => { if (gone(e)) return false; throw e; }),
+    async get(calendarId, id) {
+      try {
+        const e = await ask<GEvent>("GET", events(calendarId, id));
+        return e.status === "cancelled" ? null : e;
+      } catch (e) {
+        if (gone(e)) return null;
+        throw e;
+      }
+    },
+    async put(calendarId, e) {
+      const body = eventBody(e);
+      try {
+        return await ask<GEvent>("POST", events(calendarId), body);
+      } catch (error) {
+        // 409: the id was used before, here or in an event the user has deleted.
+        if (!(error instanceof CalendarError) || error.status !== 409) throw error;
+        return ask<GEvent>("PUT", events(calendarId, e.id), body);
+      }
+    },
+    patch: async (calendarId, id, c) =>
+      ask<GEvent>("PATCH", events(calendarId, id), {
+        ...(c.title ? { summary: c.title } : {}),
+        ...(c.description ? { description: c.description } : {}),
+        ...(c.day ? { start: { date: c.day }, end: { date: nextDay(c.day) } } : {}),
+      }),
+    remove: async (calendarId, id) => ask<void>("DELETE", events(calendarId, id)).catch((e) => { if (!gone(e)) throw e; }),
+    async all(calendarId) {
+      const found: GEvent[] = [];
+      let page = "";
+      do {
+        const r = await ask<{ items?: GEvent[]; nextPageToken?: string }>("GET", `${events(calendarId)}?maxResults=2500${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`);
+        found.push(...(r.items ?? []));
+        page = r.nextPageToken ?? "";
+      } while (page && found.length < 10_000);
+      return found;
+    },
+  };
 }

@@ -1,23 +1,54 @@
-// The button on YouTube. For now it only shows what was read from the video.
-//
-// A click is lost if the button moves, shrinks or is swapped while the mouse
-// is down, and YouTube can finish loading at any moment. So the button has a
-// fixed size, keeps one text node for good, and messages go in their own box.
-const FIXED = "position:fixed;right:16px;z-index:9999;font:500 14px Roboto,Arial,sans-serif;border-radius:18px;";
+// Runs on YouTube. Places one button, and shows one message after a click.
+// Everything else happens in the background script.
+type Answer = { text: string; undo?: boolean; act?: "connect" | "settings" };
 
+// Left over from before an update.
+for (const id of ["dibs-button", "dibs-message"]) document.getElementById(id)?.remove();
+
+// A click is lost if the button moves, shrinks or is swapped while the mouse
+// is down. So it has a fixed size and keeps one text node for good.
 const button = document.createElement("button");
 const label = document.createTextNode("Dibs");
 button.id = "dibs-button";
+button.title = "Put the release date in my calendar";
 button.append(label);
-button.style.cssText = `${FIXED}bottom:16px;width:96px;height:36px;border:0;cursor:pointer`;
+button.style.cssText = "flex:none;width:84px;height:36px;margin-left:8px;border:0;border-radius:18px;font:500 14px Roboto,Arial,sans-serif;cursor:pointer;background:#ffb300;color:#1b1b2f";
 
-const message = document.createElement("div");
-message.id = "dibs-message";
-message.setAttribute("role", "status");
-message.style.cssText = `${FIXED}bottom:60px;max-width:360px;padding:8px 14px;background:#222;color:#fff;pointer-events:none`;
+const box = document.createElement("div");
+box.id = "dibs-message";
+box.setAttribute("role", "status");
+box.style.cssText = "position:fixed;left:24px;bottom:24px;z-index:9999;max-width:420px;display:flex;gap:16px;align-items:center;padding:14px 18px;border-radius:12px;background:#1b1b2f;color:#fff;font:14px/1.45 Roboto,Arial,sans-serif;box-shadow:0 4px 20px #0006";
+
+// Only real clicks count, so a script on the page can't press anything here.
+// The browser can name the wrong target for a real one: YouTube's animation
+// between views hides our buttons from it, and a title that loads late moves
+// them while the mouse is down. So a press that began on a button counts
+// wherever it ends, unless the mouse was dragged away.
+const buttons = new Map<HTMLButtonElement, () => void>();
+const under = (e: MouseEvent) =>
+  [...buttons.keys()].reverse().find((b) => {
+    if (e.target === b) return true;
+    if (e.target !== document.documentElement || !b.isConnected) return false;
+    const r = b.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  });
+let from: { on: HTMLButtonElement; x: number; y: number } | null = null;
+window.addEventListener("pointerdown", (e) => {
+  const on = e.isTrusted && under(e);
+  from = on ? { on, x: e.clientX, y: e.clientY } : null;
+}, true);
+window.addEventListener("click", (e) => {
+  if (!e.isTrusted) return;
+  const on = from && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 10 ? from.on : under(e);
+  from = null;
+  if (on?.isConnected && !on.disabled) buttons.get(on)?.();
+}, true);
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const address = () => new URL(location.href).searchParams.get("v") ?? "";
 
 // Asks reader.ts, which answers before dispatchEvent returns.
-function askPlayer(): unknown {
+function askPlayer(): any {
   let answer: unknown = null;
   const hear = (e: Event) => { answer = (e as CustomEvent).detail; };
   document.addEventListener("dibs-answer", hear, { once: true });
@@ -30,41 +61,83 @@ function askPlayer(): unknown {
   }
 }
 
-function say(text: string) {
-  message.textContent = text;
-  if (text) document.body.append(message);
-  else message.remove();
-}
-
-async function press() {
-  label.data = "working";
-  try {
-    const start = performance.now();
-    const raw = askPlayer();
-    const read = await chrome.runtime.sendMessage({ raw, ms: Math.round(performance.now() - start) });
-    say(read?.video ? `Read: ${read.video.title}` : `Couldn't read this video: ${read?.error ?? "no answer"}`);
-  } catch {
-    say("Dibs was updated. Reload this page.");
+// The player can be a moment behind the address bar. If it never catches up, read what is on the page.
+async function readVideo(): Promise<unknown> {
+  for (let i = 0; i < 12; i++) {
+    const v = askPlayer();
+    if (v?.id && v.id === address()) return v;
+    await wait(100);
   }
-  label.data = "Dibs";
+  const text = (selector: string) => document.querySelector<HTMLElement>(selector)?.innerText ?? "";
+  return { id: address(), title: text("ytd-watch-metadata h1") || document.title.replace(/ - YouTube$/, ""), channel: text("ytd-watch-metadata #channel-name a"), description: text("#description-inline-expander"), published: "", addressId: address() };
 }
 
-// Only real clicks count, so a script on the page can't press it. While YouTube
-// animates between views, the browser reports clicks on the bare page instead
-// of what is under the pointer. Those count too if they are on the button.
-window.addEventListener("click", (click) => {
-  if (!click.isTrusted || !button.isConnected) return;
-  if (click.target === document.documentElement) {
-    const b = button.getBoundingClientRect();
-    if (click.clientX < b.left || click.clientX > b.right || click.clientY < b.top || click.clientY > b.bottom) return;
-  } else if (click.target !== button) return;
-  void press();
-}, true);
+let hide: ReturnType<typeof setTimeout> | undefined;
+function say(answer: Answer | null) {
+  clearTimeout(hide);
+  for (const b of box.querySelectorAll("button")) buttons.delete(b);
+  box.replaceChildren();
+  if (!answer) return box.remove();
+  const text = document.createElement("span");
+  text.textContent = answer.text;
+  box.append(text);
+  const add = (name: string, message: object, then: (a: Answer) => void) => {
+    const b = document.createElement("button");
+    b.textContent = name;
+    b.style.cssText = "flex:none;border:0;background:none;color:#ffb300;font:500 14px Roboto,Arial,sans-serif;cursor:pointer;padding:6px";
+    buttons.set(b, async () => {
+      b.disabled = true;
+      then(await send(message));
+    });
+    box.append(b);
+  };
+  if (answer.undo) add("Undo", { do: "undo" }, say);
+  if (answer.act === "connect") add("Reconnect", { do: "connect" }, say);
+  if (answer.act === "settings") add("Settings", { do: "settings" }, () => say(null));
+  document.body.append(box);
+  hide = setTimeout(() => say(null), 8000);
+}
 
-const place = () => {
-  say("");
-  if (location.pathname !== "/watch") button.remove();
-  else if (!button.isConnected) document.body.append(button);
-};
-document.addEventListener("yt-navigate-finish", place);
-place();
+async function send(message: object): Promise<Answer> {
+  try {
+    return await chrome.runtime.sendMessage(message);
+  } catch {
+    return { text: "Dibs was updated. Reload this page and try again." };
+  }
+}
+
+let busy = false;
+async function press() {
+  if (busy || location.pathname !== "/watch") return;
+  busy = true;
+  const start = performance.now();
+  label.data = "working";
+  say(null);
+  const working = performance.now() - start;
+  const answer = await send({ do: "claim", video: await readVideo(), working });
+  label.data = "Dibs";
+  busy = false;
+  say(answer);
+}
+
+buttons.set(button, press);
+
+// The toolbar icon and the shortcut do exactly the same.
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || message !== "press") return;
+  reply(true);
+  void press();
+});
+
+async function place() {
+  // YouTube fills the page in after it says it has finished, so look a few times.
+  for (const ms of [0, 300, 700, 1500, 3000, 5000]) {
+    await wait(ms);
+    if (location.pathname !== "/watch") return;
+    const owner = document.querySelector("ytd-watch-metadata #owner");
+    if (owner && button.parentElement === owner) return;
+    if (owner) return owner.append(button);
+  }
+}
+document.addEventListener("yt-navigate-finish", () => void place());
+void place();
