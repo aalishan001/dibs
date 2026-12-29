@@ -1,0 +1,22 @@
+# private to this machine
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+notes/
+
+# secrets
+.env*
+*.pem
+client_secret*.json
+*.local.json
+
+# build
+node_modules/
+dist/
+*.zip
+test-results/
+playwright-report/
+
+.DS_Store
+Thumbs.db
+desktop.ini
