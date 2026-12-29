@@ -1,5 +1,8 @@
 // The import, and starting again after an uninstall, in a second Brave of their
 // own. The calendar and every event in it are made up.
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { check, dist, expectedId, must, shots, start } from "./setup.ts";
 
 // Runs inside the page: a made-up main calendar, sign-in and film database.
@@ -62,6 +65,7 @@ try {
   await check("settings saved by the first test version carry over", async () => {
     const list = await brave.open(`chrome-extension://${id}/list.html`);
     await list.until("document.body.innerText.includes('Nothing yet')", "the list page");
+    await list.until("chrome.storage.local.get('version').then((s) => s.version === 1)", "the first start to finish");
     await list.run(`chrome.storage.local.clear().then(() => chrome.storage.local.set({ clientId: "old-client", tmdbKey: "old-key", calendarId: "old-calendar" })).then(() => 1)`);
     const settings = await brave.open(`chrome-extension://${id}/settings.html`);
     const fields = await settings.until(`(() => { const v = ["clientId", "tmdbKey", "calendarId"].map((f) => document.getElementById(f).value); return v[0] && v.join(); })()`, "the fields to be filled in");
@@ -131,6 +135,36 @@ try {
     const back = await fresh.run("chrome.storage.local.get(['list', 'settings'])");
     must(Object.keys(back.list).join() === "movie:1,movie:2" && back.settings.calendarId === "made-up-calendar", JSON.stringify(back));
     return "2 titles and the calendar's id are back";
+  });
+  await check("new files under a running Dibs: the list says so, and one button fixes it", async () => {
+    await brave.send("Extensions.uninstall", { id });
+    const copy = mkdtempSync(join(tmpdir(), "dibs-update-"));
+    try {
+      cpSync(dist, copy, { recursive: true });
+      // On for everyone who loads a folder. Without it the browser switches Dibs off instead of reloading it.
+      const extensions = await brave.open("chrome://extensions");
+      await extensions.until("!!chrome.developerPrivate", "the extensions page");
+      await extensions.run("chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true }).then(() => 1)");
+      await brave.send("Extensions.loadUnpacked", { path: copy });
+      const url = `chrome-extension://${id}/list.html`;
+      const before = await brave.open(url);
+      await before.until("document.body.innerText.includes('Nothing yet')", "the list page");
+      must(!(await before.run("!!document.getElementById('old')")), "it says so with nothing changed");
+      const manifest = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
+      writeFileSync(join(copy, "manifest.json"), JSON.stringify({ ...manifest, version: "0.0.2", version_name: "0.0.2" }));
+      const stale = await brave.open(url);
+      await stale.until("document.getElementById('old')?.innerText.includes('older Dibs')", "the notice");
+      if (shots) await stale.shot(`${shots}/old.png`);
+      // The tab closes with the press, so there is no answer to wait for.
+      stale.click("#old button").catch(() => {});
+      for (let i = 0; ; i++) {
+        await new Promise((r) => setTimeout(r, 300));
+        const next = await brave.open(url);
+        const version = await next.until("chrome.runtime.getManifest().version", "the new version", 1500).catch(() => "");
+        if (version === "0.0.2") { must(!(await next.run("!!document.getElementById('old')")), "the notice stayed"); return `0.0.1 to 0.0.2 after ${i + 1} looks`; }
+        must(i < 12, `still running ${version || "nothing"}`);
+      }
+    } finally { rmSync(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
   });
 } finally {
   await brave.stop();

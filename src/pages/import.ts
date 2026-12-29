@@ -9,6 +9,9 @@ import { alone, browserStore as store } from "../store/store.ts";
 import { tmdb } from "../tmdb/client.ts";
 import { applyImport, RANGE, undoImport, untouched } from "../work/import.ts";
 import { ask, byId, h, link, saveFile } from "./dom.ts";
+import { sayIfOld } from "./fresh.ts";
+
+void sayIfOld();
 
 const step = byId("step");
 const status = byId("status");

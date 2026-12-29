@@ -1,9 +1,10 @@
-import { alone, type Settings } from "../store/store.ts";
+import { alone, browserStore } from "../store/store.ts";
 import { ask, byId } from "./dom.ts";
+import { sayIfOld } from "./fresh.ts";
 
 const status = byId("status");
 const say = (text: string) => { status.textContent = text; status.hidden = !text; };
-const load = async () => ((await chrome.storage.local.get("settings")).settings ?? {}) as Settings;
+const load = async () => (await browserStore.load()).settings;
 const FIELDS = ["clientId", "tmdbKey", "calendarId"] as const;
 
 const save = () => alone(async () => {
@@ -44,7 +45,9 @@ const run = (id: string, message: object, before = async () => {}) => {
   };
 };
 
+void sayIfOld();
 byId("redirect").textContent = chrome.identity.getRedirectURL();
+await show(); // before anything can be saved, or an empty field would delete what is stored
 for (const f of FIELDS) byId(f).addEventListener("change", save);
 run("connect", { do: "connect" }, async () => {
   const s = await load();
@@ -53,5 +56,4 @@ run("connect", { do: "connect" }, async () => {
 run("disconnect", { do: "disconnect" });
 run("rebuild", { do: "rebuild" });
 byId("shortcuts").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
-await ask({ do: "retry" }).catch(() => {});
-await show();
+void ask({ do: "retry" }).catch(() => {});

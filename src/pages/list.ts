@@ -7,6 +7,7 @@ import { toBackup, toCsv } from "../store/backup.ts";
 import type { Data } from "../store/store.ts";
 import type { Summary } from "../work/sync.ts";
 import { ask, byId, h, link, saveFile } from "./dom.ts";
+import { sayIfOld } from "./fresh.ts";
 
 type View = "Upcoming" | "Waiting" | "Needs a look" | "Out now" | "Watched" | "All";
 const VIEWS: Record<View, (e: Entry) => boolean> = {
@@ -19,6 +20,7 @@ const VIEWS: Record<View, (e: Entry) => boolean> = {
 };
 const SLOT: Record<Slot, string> = { theatre: "Theatres", ott: "OTT", premiere: "Streaming" };
 
+void sayIfOld();
 const today = indianDay(Date.now());
 let view: View = "Upcoming";
 let entries: Entry[] = [];

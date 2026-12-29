@@ -49,6 +49,8 @@ You need Node 24 or later until there is a release.
 1. `npm ci`, then `npm run build`
 2. Open `brave://extensions` or `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and pick the `dist` folder. The settings page opens.
 
+Leave Developer mode on. Without it the browser switches off extensions loaded from a folder. After an update, press the reload arrow on Dibs in the same place, or open your list and press "Reload Dibs". Until then the browser keeps running the old version.
+
 Then connect your own accounts. Both are free and need no card.
 
 3. **Google.** Make a project in the Google Cloud console in ["Personal mode"](https://support.google.com/cloud/answer/15544987). Choose "Web application" and add the redirect address shown in Dibs' settings. Turn on the Google Calendar API in that project. Copy the client id into the settings.

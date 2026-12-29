@@ -1,5 +1,5 @@
 // Builds the extension into dist/ and fails if it is over budget.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { deflateRawSync, gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
@@ -13,13 +13,17 @@ await Promise.all([
   // Wrapped, so nothing here can clash with YouTube's own names.
   build({ ...shared, format: "iife", entryPoints: ["src/youtube.ts", "src/reader.ts"] }),
 ]);
-copyFileSync("src/manifest.json", `${dist}/manifest.json`);
+const release = process.argv.includes("--release");
+const manifest = JSON.parse(readFileSync("src/manifest.json", "utf8"));
+// Tells one development build from the next, so Dibs can notice when the browser still runs an old one.
+if (!release) manifest.version_name = `${manifest.version} built ${new Date().toISOString().slice(0, 19)}`;
+writeFileSync(`${dist}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`);
 for (const file of readdirSync("src/pages").filter((f) => /\.(html|css|svg)$/.test(f))) copyFileSync(`src/pages/${file}`, `${dist}/${file}`);
 for (const size of [16, 32, 48, 128]) copyFileSync(`src/icons/${size}.png`, `${dist}/${size}.png`);
 
 // A private page for measuring accuracy, only where the trailers to check are.
 const trailers = "notes/trailers/check.json";
-if (existsSync(trailers) && !process.argv.includes("--release")) {
+if (existsSync(trailers) && !release) {
   await build({ ...shared, format: "esm", entryPoints: ["test/check/check.ts"] });
   copyFileSync("test/check/check.html", `${dist}/check.html`);
   copyFileSync(trailers, `${dist}/check.json`);
