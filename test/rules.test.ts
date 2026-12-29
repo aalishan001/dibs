@@ -27,3 +27,17 @@ test("every icon in the manifest is a PNG of the size it claims", () => {
     assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [Number(size), Number(size)], String(file));
   }
 });
+
+test("our pages can connect only to Google and TMDB", () => {
+  const m = JSON.parse(readFileSync(new URL("manifest.json", src), "utf8"));
+  const rule = m.content_security_policy.extension_pages as string;
+  assert.deepEqual(/connect-src ([^;]+)/.exec(rule)![1]!.split(" "), ["'self'", "https://www.googleapis.com", "https://oauth2.googleapis.com", "https://api.themoviedb.org"]);
+  assert.match(rule, /default-src 'none'; script-src 'self';/);
+});
+
+test("every step GitHub runs for us is pinned to an exact commit", () => {
+  const folder = new URL("../.github/workflows/", import.meta.url);
+  for (const file of readdirSync(folder)) {
+    for (const [, used] of readFileSync(new URL(file, folder), "utf8").matchAll(/uses:\s*(\S+)/g)) assert.match(used!, /@[0-9a-f]{40}$/, `${file}: ${used}`);
+  }
+});

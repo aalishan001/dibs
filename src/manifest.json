@@ -72,5 +72,8 @@
     "sync": {
       "description": "Sync now"
     }
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://api.themoviedb.org"
   }
 }

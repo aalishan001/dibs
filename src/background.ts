@@ -1,3 +1,4 @@
+import { indianDay } from "./core/dates.ts";
 import type { Candidate } from "./core/entry.ts";
 import type { Lookup } from "./core/match.ts";
 import { Plain } from "./core/plain.ts";
@@ -11,7 +12,7 @@ import { cleanVideo } from "./video.ts";
 import { act, type Action } from "./work/actions.ts";
 import { claim, type Deps, type Outcome, retryPending, type Undo, undoClaim } from "./work/click.ts";
 import { moveOwn } from "./work/import.ts";
-import { sync } from "./work/sync.ts";
+import { forgetOld, sync } from "./work/sync.ts";
 
 // Keep the keys and the list away from the script that runs on YouTube.
 chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
@@ -133,6 +134,12 @@ chrome.action.onClicked.addListener(async (tab) => {
     await press();
   }
 });
+
+// TMDB lets its details be kept for 6 months. Sync refreshes them. This forgets the ones it didn't get to.
+chrome.runtime.onStartup.addListener(() => void alone(async () => {
+  const { list } = await store.load();
+  if (forgetOld(list, indianDay(Date.now()))) await store.save({ list });
+}));
 
 const MENU: Record<string, [string, string]> = { list: ["Open my list", "list.html"], sync: ["Sync now", "list.html#sync"], import: ["Import from my calendar", "import.html"], settings: ["Settings", "settings.html"] };
 chrome.runtime.onInstalled.addListener(({ reason }) => {

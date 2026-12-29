@@ -59,6 +59,15 @@ try {
   const press = (text: string) => page.run(`[...document.querySelectorAll("button")].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
   const shows = (text: string, what: string) => page.until(`document.body.innerText.includes(${JSON.stringify(text)})`, what, 8000);
 
+  await check("settings saved by the first test version carry over", async () => {
+    const list = await brave.open(`chrome-extension://${id}/list.html`);
+    await list.until("document.body.innerText.includes('Nothing yet')", "the list page");
+    await list.run(`chrome.storage.local.clear().then(() => chrome.storage.local.set({ clientId: "old-client", tmdbKey: "old-key", calendarId: "old-calendar" })).then(() => 1)`);
+    const settings = await brave.open(`chrome-extension://${id}/settings.html`);
+    const fields = await settings.until(`(() => { const v = ["clientId", "tmdbKey", "calendarId"].map((f) => document.getElementById(f).value); return v[0] && v.join(); })()`, "the fields to be filled in");
+    must(fields === "old-client,old-key,old-calendar", fields);
+    return "both keys and the calendar's id";
+  });
   await check("import: shows what would be looked up, and sends only that", async () => {
     await shows("Read my calendar", "the first step");
     await page.run(setUp);

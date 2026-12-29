@@ -199,6 +199,13 @@ try {
       must(!seen, "the page can see chrome.storage");
       return "no storage in the page";
     });
+    await check("the browser refuses any address but Google's and TMDB's", async () => {
+      const spare = await brave.open(`chrome-extension://${id}/settings.html`);
+      await spare.until("document.getElementById('redirect')?.textContent", "a second settings page");
+      const answer = await spare.run(`fetch("https://www.youtube.com/robots.txt", { mode: "no-cors" }).then(() => "allowed", (e) => "refused")`);
+      must(answer === "refused", answer);
+      return answer;
+    });
     if (shots) { await page.front(); await page.shot(`${shots}/settings.png`); }
   };
 

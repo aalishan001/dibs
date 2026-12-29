@@ -2,7 +2,31 @@
 
 One click on a trailer puts the Indian release date in your Google Calendar.
 
-**Not ready to use yet.** Right now this is only a test page that checks the risky parts: signing in to Google from Brave, making a calendar with the smallest permission, reading the open YouTube video, and getting a film from TMDB. It doesn't work out release dates yet.
+Dibs is a small extension for Brave and Chrome. It adds a button under YouTube videos. Click it on a trailer, and the film or series goes into a calendar called "Dibs" inside your Google Calendar.
+
+**Not released yet.** It works, but it is still being tested on real trailers.
+
+![The list, with made-up films](docs/list.png)
+
+## What it does
+
+- Reads the date from the video's title and description, and checks it against TMDB, a free film database. The Indian date wins over the American one.
+- For a film in theatres, adds a second event for the likely streaming date, marked "expected".
+- For a series, one event on the season's first day.
+- If only the month is known, uses the 1st and says the date isn't final.
+- If there is no date yet, puts the title on a waiting list. "Sync now" looks for new and changed dates and fixes the calendar.
+- If it isn't sure which film or date it is, it says so and leaves the calendar alone.
+- Undo for 8 seconds after each click. Clicking twice never makes two events.
+- Can find the films already in your main calendar and add them to the list. You choose which, and you can undo it.
+
+Shortcuts: Alt+T does the same as the button, Alt+L opens your list. You can also type `dibs` and a space in the address bar.
+
+## What it can't do
+
+- Work on a phone, in Firefox, or on trailers outside YouTube.
+- Sync by itself. You press "Sync now".
+- Keep your list in the cloud. It lives in this browser, so save a backup now and then.
+- Always be right. The expected streaming date is a guess: 8 weeks after theatres, or 4 for Tamil, Telugu, Malayalam and Kannada films. TMDB is kept up by volunteers, and small films are often missing.
 
 ## What it can access, and why
 
@@ -10,22 +34,30 @@ One click on a trailer puts the Indian release date in your Google Calendar.
 |---|---|
 | `identity` | Opens Google's own sign-in window |
 | `storage` | Keeps your settings and list in this browser |
-| `activeTab`, `scripting` | Reads the open video when you click the toolbar icon |
+| `contextMenus` | The menu when you right-click the icon |
+| `activeTab`, `scripting` | Makes the icon work in tabs that were open before Dibs was installed |
 | Scripts on `www.youtube.com` | Shows the button, and reads the open video when you click it |
-| Google: `calendar.app.created` | Makes its own calendar, and works only with calendars it made |
+| Google: `calendar.app.created` | Makes the Dibs calendar. It can't see or change your other calendars |
+| Google: `calendar.events.owned` | Only if you import, or move an imported event. Asked for at that moment and not stored |
 
-There is no server and no tracking. It talks only to Google and TMDB.
+There is no server and no tracking. More in [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
 
-## Try the test page
+## Install
 
-You need Node 24 or later, and Brave.
+You need Node 24 or later until there is a release.
 
-1. `npm ci`
-2. `npm run build`
-3. Open `brave://extensions`, turn on Developer mode, choose "Load unpacked" and pick the `dist` folder.
-4. Click the Dibs icon on any page that isn't a YouTube video.
+1. `npm ci`, then `npm run build`
+2. Open `brave://extensions` or `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and pick the `dist` folder. The settings page opens.
 
-`npm test` runs the quick tests. `npm run test:brave` runs the checks in a real Brave with an empty profile, and needs no account.
+Then connect your own accounts. Both are free and need no card.
+
+3. **Google.** Make a project in the Google Cloud console in ["Personal mode"](https://support.google.com/cloud/answer/15544987). Choose "Web application" and add the redirect address shown in Dibs' settings. Turn on the Google Calendar API in that project. Copy the client id into the settings.
+4. **TMDB.** Make an account at [themoviedb.org](https://www.themoviedb.org), ask for an API key for personal use, and copy the "API Read Access Token" into the settings.
+5. Press "Connect Google Calendar".
+
+## For developers
+
+No framework, and nothing from npm is shipped. `npm test` runs the quick tests. `npm run test:brave` clicks through a real Brave with an empty profile and made-up accounts. `npm run build` fails if the extension grows past 100 KB zipped, or past 5 KB on YouTube.
 
 ## Credits
 

@@ -63,6 +63,12 @@ const undoBar = () => h("div", { class: "bar" },
   button("Save the backup as a file", async () => {
     const run = (await store.load()).imports.at(-1);
     if (run) saveFile(`dibs-import-backup-${run.at.slice(0, 10)}.json`, "application/json", JSON.stringify(run, null, 1));
+  }),
+  button("Delete the backup", async () => {
+    if (!confirm("Delete the saved copies of your events? The import can't be undone after that.")) return;
+    await alone(async () => store.save({ imports: (await store.load()).imports.slice(0, -1) }));
+    await start();
+    say("Backup deleted.");
   }));
 const notes = (lines: string[]) => (lines.length ? h("ul", {}, ...lines.map((l) => h("li", {}, l))) : "");
 

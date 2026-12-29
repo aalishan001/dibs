@@ -1,0 +1,40 @@
+# Builds a release from a version tag. It ends as a draft: a person publishes it.
+name: release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions: {}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to make the draft release
+      id-token: write # the next three are for GitHub's build attestation
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The tag must match the version in the manifest
+        run: test "v$(node -p "require('./src/manifest.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build -- --release
+      - name: Zip and checksum
+        run: |
+          mv dist dibs
+          zip -r "dibs-$GITHUB_REF_NAME.zip" dibs
+          sha256sum "dibs-$GITHUB_REF_NAME.zip" > SHA256SUMS.txt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dibs-*.zip
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "dibs-$GITHUB_REF_NAME.zip" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$GITHUB_REF_NAME" --notes "Install steps are in the README."
