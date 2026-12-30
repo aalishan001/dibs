@@ -6,7 +6,9 @@ Dibs is a small extension for Brave and Chrome. It adds a button under YouTube v
 
 **Not released yet.** It works, and the first release is being prepared.
 
-![The list, with made-up films](docs/list.png)
+![One click on a trailer, then the list](docs/click.gif)
+
+Recorded with a made-up film, page and accounts.
 
 ## What it does
 
@@ -45,16 +47,14 @@ There is no server and no tracking. More in [PRIVACY.md](PRIVACY.md) and [SECURI
 
 ## Install
 
-You need Node 24 or later until there is a release.
+1. Download the zip from [Releases](https://github.com/aalishan001/dibs/releases) and unzip it into a folder you will keep. Until the first release is there, build it yourself with Node 24 or later: `npm ci`, then `npm run build -- --release`. That makes a `dist` folder.
+2. Open `brave://extensions` or `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and pick that folder. The settings page opens.
 
-1. `npm ci`, then `npm run build`
-2. Open `brave://extensions` or `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and pick the `dist` folder. The settings page opens.
-
-Leave Developer mode on. Without it the browser switches off extensions loaded from a folder. After an update, press the reload arrow on Dibs in the same place, or open your list and press "Reload Dibs". Until then the browser keeps running the old version.
+Leave Developer mode on. Without it the browser switches off extensions loaded from a folder. To update, replace the files in the same folder and press the reload arrow on Dibs, or open your list and press "Reload Dibs". Until then the browser keeps running the old version. Your list stays.
 
 Then connect your own accounts. Both are free and need no card.
 
-3. **Google.** Make a project in the Google Cloud console in ["Personal mode"](https://support.google.com/cloud/answer/15544987). Choose "Web application" and add the redirect address shown in Dibs' settings. Turn on the Google Calendar API in that project. Copy the client id into the settings.
+3. **Google.** Make a project in the Google Cloud console in ["Personal mode"](https://support.google.com/cloud/answer/15544987). Choose "Web application" and add the redirect address shown in Dibs' settings. Turn on the Google Calendar API in that project. Copy the client id into the settings. Dibs doesn't need the client secret.
 4. **TMDB.** Make an account at [themoviedb.org](https://www.themoviedb.org), ask for an API key for personal use, and copy the "API Read Access Token" into the settings.
 5. Press "Connect Google Calendar".
 

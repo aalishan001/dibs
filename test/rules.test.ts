@@ -12,6 +12,20 @@ test("text never becomes HTML or code", () => {
   }
 });
 
+test("nothing is ever logged, so no key, token or event can end up in a log", () => {
+  for (const name of readdirSync(src, { recursive: true }) as string[]) {
+    if (name.endsWith(".ts")) assert.doesNotMatch(readFileSync(new URL(name.replaceAll("\\", "/"), src), "utf8"), /\bconsole\s*\./, name);
+  }
+});
+
+test("nothing from npm is shipped, and install scripts are off", () => {
+  const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+  assert.equal(JSON.parse(read("package.json")).dependencies, undefined);
+  const packages = Object.entries(JSON.parse(read("package-lock.json")).packages as Record<string, { dev?: boolean; integrity?: string }>).filter(([name]) => name);
+  assert.deepEqual(packages.filter(([, p]) => !p.dev || !p.integrity).map(([name]) => name), []);
+  assert.match(read(".npmrc"), /^ignore-scripts=true$/m);
+});
+
 test("the manifest asks for exactly the agreed permissions", () => {
   const m = JSON.parse(readFileSync(new URL("manifest.json", src), "utf8"));
   assert.deepEqual(m.permissions.toSorted(), ["activeTab", "contextMenus", "identity", "scripting", "storage"]);

@@ -185,7 +185,7 @@ try {
       await before.until("document.body.innerText.includes('Nothing yet')", "the list page");
       must(!(await before.run("!!document.getElementById('old')")), "it says so with nothing changed");
       const manifest = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
-      writeFileSync(join(copy, "manifest.json"), JSON.stringify({ ...manifest, version: "0.0.2", version_name: "0.0.2" }));
+      writeFileSync(join(copy, "manifest.json"), JSON.stringify({ ...manifest, version: "1.0.1", version_name: "1.0.1" }));
       const stale = await brave.open(url);
       await stale.until("document.getElementById('old')?.innerText.includes('older Dibs')", "the notice");
       if (shots) await stale.shot(`${shots}/old.png`);
@@ -195,7 +195,7 @@ try {
         await new Promise((r) => setTimeout(r, 300));
         const next = await brave.open(url);
         const version = await next.until("chrome.runtime.getManifest().version", "the new version", 1500).catch(() => "");
-        if (version === "0.0.2") { must(!(await next.run("!!document.getElementById('old')")), "the notice stayed"); return `0.0.1 to 0.0.2 after ${i + 1} looks`; }
+        if (version === "1.0.1") { must(!(await next.run("!!document.getElementById('old')")), "the notice stayed"); return `1.0.0 to 1.0.1 after ${i + 1} looks`; }
         must(i < 12, `still running ${version || "nothing"}`);
       }
     } finally { rmSync(copy, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authUrl, readRedirect, SCOPE } from "../src/google/auth.ts";
+import { authUrl, readRedirect, revoke, SCOPE } from "../src/google/auth.ts";
 import { eventBody, nextDay } from "../src/google/calendar.ts";
 
 const back = (q: Record<string, string>) => `https://example.chromiumapp.org/#${new URLSearchParams(q)}`;
@@ -26,6 +26,19 @@ test("refuses an answer to another request, an error, a missing token and a miss
   assert.throws(() => readRedirect(back({ state: "s1", error: "interaction_required" }), "s1", 0), /interaction_required/);
   assert.throws(() => readRedirect(back({ ...good, access_token: "" }), "s1", 0), /no token/);
   assert.throws(() => readRedirect(back({ ...good, scope: "openid" }), "s1", 0), /not granted/);
+});
+
+test("disconnect cancels the permission at Google and forgets the token", async (t) => {
+  let kept: Record<string, unknown> = { token: { value: "made-up", expiresAt: Date.now() + 3_000_000 } };
+  const session = { get: async () => kept, set: async (v: object) => void Object.assign(kept, v), remove: async () => { kept = {}; } };
+  Object.assign(globalThis, { chrome: { storage: { session }, identity: { getRedirectURL: () => "https://r/", launchWebAuthFlow: async () => { throw new Error("signed out"); } } } });
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => { sent.push(`${init.method} ${url} ${init.body}`); return new Response(); });
+  assert.equal(await revoke({ clientId: "c" }), true);
+  assert.deepEqual([sent, kept], [["POST https://oauth2.googleapis.com/revoke token=made-up"], {}]);
+  // With no sign-in left there is nothing to send, and it doesn't claim that Google knows.
+  assert.equal(await revoke({ clientId: "c" }), false);
+  assert.equal(sent.length, 1);
 });
 
 test("the next day, across months, years and leap days", () => {
