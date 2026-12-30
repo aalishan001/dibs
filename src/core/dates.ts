@@ -163,10 +163,12 @@ function read(text: string, published: string, inTitle: boolean): Scored[] {
     const said = WEEKDAY.exec(clean.slice(Math.max(0, f.at - 14), f.at))?.[1]?.toLowerCase();
     const real = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(`${f.day}T00:00:00Z`).getUTCDay()];
     const cue = place !== "plain" || release;
+    // "January 12 Homecoming | Trailer": a title that starts with a day may just be the film's name.
+    const name = inTitle && !f.year && !cue && !alone && !clean.slice(0, f.at).trim();
     out.push({
       day: f.day,
       precision: f.month ? "month" : "day",
-      sure: (cue || inTitle) && !f.other && !far.has(f) && (!said || !!f.month || said === real),
+      sure: (cue || inTitle) && !name && !f.other && !far.has(f) && (!said || !!f.month || said === real),
       ...(f.other ? { other: f.other } : {}),
       inTitle,
       india: /\bindia\b/i.test(words),

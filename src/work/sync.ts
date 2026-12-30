@@ -17,7 +17,9 @@ export function worthChecking(e: Entry, today: string): boolean {
   if (e.state === "dropped") return false;
   const old = !!e.tmdbAt && daysBetween(e.tmdbAt.slice(0, 10), today) >= KEEP;
   if (e.state === "watched") return old;
-  if (e.state === "out") return old || (!e.platforms.length && !!firstOf(e) && daysBetween(firstOf(e)!.day, today) < 180);
+  // Out, but not on a platform yet: the streaming date may still come.
+  const since = firstOf(e)?.day ?? indianDay(e.history[0]?.at ?? "");
+  if (e.state === "out") return old || (!e.platforms.length && !!since && daysBetween(since, today) < 180);
   return true;
 }
 

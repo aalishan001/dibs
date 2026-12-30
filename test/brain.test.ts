@@ -42,6 +42,7 @@ const DB: Work[] = [
   work({ tmdbId: 132, title: "Saaya", language: "en", indian: false, world: "2027-02-20" }),
   work({ tmdbId: 133, title: "Nodi", language: "bn", india: { theatre: "2027-01-22" } }),
   work({ tmdbId: 134, title: "Nodi", language: "hi", india: { theatre: "2027-02-26" } }),
+  work({ tmdbId: 136, title: "January 22 Wapsi", india: { theatre: "2027-01-22" } }),
   work({ tmdbId: 135, title: "Kinara", india: { theatre: "2027-10-08" } }),
 ];
 let calls = 0;
@@ -155,6 +156,14 @@ const cases: [string, Clip, string, string[], Partial<Decision>?][] = [
   ["the same laziness about a film TMDB knows is fine", { title: "Chaar Diwaari Official Trailer | Actor One", about: "Chaar Diwaari Official Trailer | Actor One" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"]],
   ["fan-made, but only the description admits it", { title: "RAAT KI RANI - OFFICIAL TRAILER | Actor One | 2027", about: "On this channel I make mashup / fan-made / concept trailer videos." }, "not a trailer", []],
   ["TMDB lists the trailer, so a line about fan-made copies doesn't matter", { id: "chaar_offic", title: "Chaar Diwaari | Official Trailer", about: "Beware of fan-made copies." }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"]],
+  // The third round
+  ["in cinemas now, and nobody says since when", { title: "FIRANGI PANI Official Trailer | Actor One, Actor Two | In Cinemas Now", about: "Running in cinemas near you.", channel: "Tiny Films India" }, "out", [], { where: "theatre", title: "FIRANGI PANI" }],
+  ["a film with a day in its name", { title: "January 22 Wapsi Official Trailer | Actor One | Actor Two" }, "dated", ["theatre 2027-01-22 confirmed", "ott 2027-03-19 expected"], { id: "movie:136" }],
+  ["a day in the name is not a release day", { title: "March 21 Junction | Official Trailer | Actor One", channel: "Tiny Films India" }, "look", [], { title: "March 21 Junction" }],
+  ["but with release words, or in its own place, it is", { title: "21 March Release | Neeli Nadi Trailer | Actor One", channel: "Tiny Films India" }, "dated", ["theatre 2027-03-21 confirmed", "ott 2027-05-16 expected"], { title: "Neeli Nadi" }],
+  ["a name that only starts like a month", { title: "Marcoli 2 | Official Teaser | In Cinemas 15 January 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-01-15 confirmed", "ott 2027-03-12 expected"], { title: "Marcoli 2" }],
+  ["a day written as one word is still not a name", { title: "Trailer 25January | Neeli Nadi | Actor One", about: "In cinemas 25 January 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-01-25 confirmed", "ott 2027-03-22 expected"], { title: "Neeli Nadi" }],
+  ["the language stuck to the name", { title: "Official Trailer | Pitaji -Kannada | Actor One", about: "IN CINEMAS 1ST JANUARY" }, "dated", ["theatre 2027-01-01 confirmed", "ott 2027-01-29 expected"], { title: "Pitaji", language: "kn" }],
   // Not trailers
   ["a song", { title: "Dil Ka Safar - Full Video Song | Chaar Diwaari | Singer Two", about: "In cinemas 8 January 2027" }, "not a trailer", []],
   ["a lyric video", { title: "Tum Ho (Lyrical) | Chaar Diwaari" }, "not a trailer", []],

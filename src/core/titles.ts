@@ -34,8 +34,14 @@ const PHRASE = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?:${before}|${Object.keys(nois
 const DROP = new RegExp(`^(?:${[...noise.drop, ...Object.keys(noise.languages), ...platforms.flatMap((p) => p.words)].map(escape).join("|")}|\\s|[&,+/-]|20\\d\\d)+$`, "iu");
 const NUMBER: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const SEASON = /(?:[\s:,-]*)\b(?:season\s*(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)|s(\d{1,2}))\b(?!\s*(?:e|ep)\s?\d)/i;
-const DATE_LIKE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b.*\d|\d.*\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\d{1,2}[./-]\d{1,2}[./-]\d{2}/i;
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"; // whole words, or "Marco 2" and "Junction 5" would be dates
+const DATE_LIKE = new RegExp(`\\b${MONTH}\\b.*\\d|\\d(?:st|nd|rd|th)?.*(?<![a-z])${MONTH}\\b|\\d{1,2}[./-]\\d{1,2}[./-]\\d{2}`, "i");
 const RELEASE_LINE = /\b(?:in|only in|only on)\s+(?:select\s+)?(?:cinemas|theat(?:re|er)s)\b|\breleasing\b|\breleases\s+(?:on|in|this|worldwide|today|tomorrow|\d)|\bstreaming\b|\bout (?:now|on)\b|\bpremieres\b|\bonly on\b/i;
+
+// Everything a line that only says when a film comes out is made of.
+const WHEN = new RegExp(`(?<![a-z])${MONTH}\\b|\\d+(?:st|nd|rd|th)?|\\b(?:releas\\w*|dates?|out|on|from|in|this|only|now|grand|worldwide|coming|arriving|cinemas|theat(?:re|er)s|streaming|premieres?|pongal|sankranth?i|diwali|eid|christmas)\\b`, "gi");
+// "January 12 Homecoming" is a name with a day in it. "Release on 12 January" is not.
+const onlyDate = (name: string) => DATE_LIKE.test(name) && name.length < 24 && name.replace(WHEN, " ").replace(/[^\p{L}]/gu, "").length < 4;
 
 // Takes "S3" or "Season Three" out of a name.
 export function readSeason(text: string): { season?: number; rest: string } {
@@ -65,6 +71,7 @@ export function channelPlatform(channel: string): string | undefined {
 const LANGUAGE = Object.keys(noise.languages).join("|");
 // "in Hindi, Tamil & Telugu" says where a film is dubbed, not what it is.
 const LANGUAGES = new RegExp(`(?:\\b(?:${LANGUAGE})\\b\\s*(?:,|&|/|\\+|and)+\\s*)+(?:${LANGUAGE})\\b`, "gi");
+const PARTS = new RegExp(`\\s*[|\\u2022\\uff5c\\u0964~]\\s*|\\s+[-\\u2013\\u2014]+(?:\\s+|(?=(?:${LANGUAGE})\\b))|\\s*//\\s*`, "iu");
 const FILM_IN = new RegExp(`(?:(?<![\\p{L}])(?:latest|new|upcoming|official)?\\s?(${LANGUAGE})\\s?(?:movie|film|cinema|trailer|teaser|glimpse|entertainer|thriller|drama|comedy)|\\blanguage\\s*[:-]\\s*(${LANGUAGE})\\b)`, "giu");
 
 // The language a film is in, from "an upcoming Kannada film" or "#TeluguTrailer". Only if one clearly leads.
@@ -92,7 +99,7 @@ export function parseTitle(title: string, channel = "", description = ""): Parse
   if (season) out.season = season;
   const year = /(?<!\d)(20[12]\d)(?!\d)/.exec(text);
   if (year) out.year = Number(year[1]);
-  const language = Object.entries(noise.languages).find(([name]) => new RegExp(`(?:^|[|(\\[]|trailer|teaser|\\bin)\\s*(?:official\\s+)?${name}\\b`, "i").test(text) || new RegExp(`\\b${name}\\s+(?:official\\s+)?(?:trailer|teaser)`, "i").test(text));
+  const language = Object.entries(noise.languages).find(([name]) => new RegExp(`(?:^|[|(\\[-]|trailer|teaser|\\bin)\\s*(?:official\\s+)?${name}\\b`, "i").test(text) || new RegExp(`\\b${name}\\s+(?:official\\s+)?(?:trailer|teaser)`, "i").test(text));
   const native = SCRIPTS.filter(([script]) => script.test(text)).map(([, l]) => l);
   if (native.length === 1) out.native = native[0]!;
   const code = language?.[1] ?? out.native ?? languageIn(description, channel);
@@ -105,11 +112,11 @@ export function parseTitle(title: string, channel = "", description = ""): Parse
   const quoted = /["\u201c\u2018]([^"\u201c\u201d\u2018\u2019]{2,60})["\u201d\u2019]/u.exec(text)?.[1] ?? /(?:^|[\s|:])'([^'|]{2,60})'(?=$|[\s|:,])/u.exec(text)?.[1];
   const parts = text
     .replace(/[([{][^)\]}]{0,60}[)\]}]/g, " | ") // brackets hold notes, not names
-    .split(/\s*[|\u2022\uff5c\u0964~]\s*|\s+[-\u2013\u2014]+\s+|\s*\/\/\s*/u);
+    .split(PARTS);
   for (const part of quoted ? [quoted, ...parts] : parts) {
     if (!part || (RELEASE_LINE.test(part) && DATE_LIKE.test(part))) continue;
     const name = tidy(part.replace(SEASON, " "));
-    if (name.length < 1 || !/[\p{L}\p{N}]/u.test(name) || DROP.test(name) || (DATE_LIKE.test(name) && name.length < 24)) continue;
+    if (name.length < 1 || !/[\p{L}\p{N}]/u.test(name) || DROP.test(name) || onlyDate(name)) continue;
     if (/^(?:the|a|an|of|by|from|and)$/i.test(name) || plain(name) === plain(channel)) continue;
     if (/^(?:ft|feat|starring|presents|directed by)\b|^@/i.test(name)) continue;
     if (!out.names.includes(name)) out.names.push(name.slice(0, 120));

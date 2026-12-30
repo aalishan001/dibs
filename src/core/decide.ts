@@ -19,6 +19,8 @@ function platformIn(description: string, inTitle: string | undefined): string | 
   return lines.length ? (inTitle ?? lines.map(findPlatform).find(Boolean)) : undefined;
 }
 
+const RUNNING = /\bin (?:cinemas|theat(?:re|er)s) now\b|\b(?:now|running|now running|now playing|now showing) in (?:cinemas|theat(?:re|er)s)\b/i;
+
 type Said = { day: string; precision: "day" | "month" } | undefined;
 
 // Settles a date with two readings (05.06.27). Indians write the day first, Americans the month.
@@ -152,6 +154,7 @@ export function decide(video: Video, parsed: Parsed, match: Match, now: number, 
     // "Watch now", said by the platform itself. A title gets those words once the film is there.
     const soon = /\b(?:soon|coming|tomorrow)\b/i.test(`${video.title} ${text.hint ?? ""}`);
     if (named && !soon && /\b(?:watch now|now streaming|streaming now|watch (?:it )?on)\b/i.test(video.title)) return { ...out, where: "streaming", result: "out" };
+    if (RUNNING.test(`${video.title}\n${video.description.slice(0, 1500)}`)) return { ...out, where: "theatre", result: "out" };
     if (match.how === "unsure") return { ...out, result: "look" };
     return { ...out, result: "waiting", ...(text.hint ? { hint: text.hint } : {}) };
   }
