@@ -1,3 +1,4 @@
+import { readVideo } from "./core/brain.ts";
 import { indianDay } from "./core/dates.ts";
 import type { Candidate } from "./core/entry.ts";
 import type { Lookup } from "./core/match.ts";
@@ -23,6 +24,23 @@ const films = async () => {
   return tmdb(tmdbKey);
 };
 const lookup: Lookup = { search: async (...a) => (await films()).search(...a), details: async (c) => (await films()).details(c) };
+
+// The look-up starts when the mouse goes down on the button, a moment before the click counts. The click
+// then picks up the same answers. They are shared for 15 seconds, and one that failed is asked for again.
+const asked = new Map<string, Promise<unknown>>();
+function once<T>(what: unknown[], work: () => Promise<T>): Promise<T> {
+  const key = JSON.stringify(what);
+  let answer = asked.get(key) as Promise<T> | undefined;
+  if (!answer) {
+    answer = work();
+    asked.set(key, answer);
+    answer.catch(() => asked.delete(key));
+    setTimeout(() => asked.delete(key), 15_000);
+  }
+  return answer.then((v) => structuredClone(v));
+}
+const shared: Lookup = { search: (...a) => once(a, () => lookup.search(...a)), details: (c) => once([c.kind, c.tmdbId], () => lookup.details(c)) };
+
 const cal = googleCalendar(async () => freshToken((await store.load()).settings), forgetToken);
 const deps: Deps = { now: Date.now, lookup, cal, store };
 
@@ -52,7 +70,7 @@ async function onClaim(raw: unknown): Promise<Reply> {
   const video = cleanVideo(raw);
   if (!video) return { text: "Couldn't read this video. Reload the page and try again.", tone: "bad" };
   void getReady(false).catch(() => {}); // the click itself says what is wrong
-  const { undo, ...rest } = await alone(() => claim(video, { ...deps, lookup: { search: (...a) => timed(lookup.search(...a)), details: (c) => timed(lookup.details(c)) } }));
+  const { undo, ...rest } = await alone(() => claim(video, { ...deps, lookup: { search: (...a) => timed(shared.search(...a)), details: (c) => timed(shared.details(c)) } }));
   spent = rest.tone === "good" ? { films, google: performance.now() - start - films } : undefined;
   await chrome.storage.session.set({ undo: undo ?? null });
   // It works again, so try the clicks that didn't get through before.
@@ -88,6 +106,7 @@ const open = (page: string) => chrome.tabs.create({ url: chrome.runtime.getURL(p
 type Message =
   | { do: "claim"; video: unknown }
   | { do: "soon" }
+  | { do: "look"; video: unknown }
   | { do: "took"; working: number; total: number }
   | { do: "undo" | "connect" | "disconnect" | "settings" | "sync" | "retry" | "rebuild" }
   | { do: "act"; action: Action }
@@ -99,6 +118,12 @@ async function answer(m: Message, fromPage: boolean): Promise<unknown> {
   // The script on YouTube may only ask for these. The rest belongs to our own pages.
   if (m.do === "claim") return onClaim(m.video);
   if (m.do === "soon") return getReady(true).catch(() => {});
+  if (m.do === "look") {
+    // Only reads. If the mouse is dragged away, nothing comes of it, and if it fails, the click says why.
+    const video = cleanVideo(m.video);
+    if (video) void readVideo(video, shared, Date.now()).catch(() => {});
+    return getReady(false).catch(() => {});
+  }
   if (m.do === "took") return onTook(Number(m.working), Number(m.total));
   if (m.do === "connect") return connect();
   if (m.do === "settings") return void (await open("settings.html"));

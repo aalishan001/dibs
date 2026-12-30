@@ -15,7 +15,7 @@ Uninstalling Dibs deletes all of it. Your Google calendars stay.
 
 | To | What | When |
 |---|---|---|
-| TMDB | The film or series name read from the video's title, and your key | When you click, sync, or search in the list |
+| TMDB | The film or series name read from the video's title, and your key | When you press the button, sync, or search in the list |
 | TMDB and Google | Nothing about the video. Dibs opens the connections, renews your Google sign-in if it ran out, and asks Google if it may write to the Dibs calendar, so that a click is faster | When your mouse reaches the button, at most once a minute |
 | TMDB | The names of the calendar events you leave ticked | During an import, after you press the button |
 | Google | The events Dibs makes in its own calendar | When you click or sync |

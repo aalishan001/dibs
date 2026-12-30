@@ -77,18 +77,22 @@ export async function startBrave(headless: boolean) {
         await new Promise((r) => setTimeout(r, 150));
       }
     };
-    // A real mouse click in the middle of an element, not a scripted one.
-    // "during" runs between the button going down and coming up, "before" just before it goes down.
-    const click = async (selector: string, during?: string, before?: string) => {
-      // Like a person, wait until it is drawn and has stopped moving.
+    // The middle of an element. Like a person, wait until it is drawn and has stopped moving.
+    const still = async (selector: string): Promise<{ x: number; y: number }> => {
       const spot = `(() => { const b = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return b?.width ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null; })()`;
       let at = await until(spot, `${selector} to be drawn`);
-      for (let still = 0; still < 3; ) {
+      for (let same = 0; same < 3; ) {
         await new Promise((r) => setTimeout(r, 60));
         const now = await until(spot, `${selector} to be drawn`);
-        still = now.x === at.x && now.y === at.y ? still + 1 : 0;
+        same = now.x === at.x && now.y === at.y ? same + 1 : 0;
         at = now;
       }
+      return at;
+    };
+    // A real mouse click, not a scripted one.
+    // "during" runs between the button going down and coming up, "before" just before it goes down.
+    const click = async (selector: string, during?: string, before?: string) => {
+      const at = await still(selector);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at }, sessionId);
       if (before) await run(before);
       for (const type of ["mousePressed", "mouseReleased"]) {
@@ -99,7 +103,7 @@ export async function startBrave(headless: boolean) {
     const front = () => send("Page.bringToFront", {}, sessionId);
     // A tab behind another one may never be drawn, so it comes to the front first.
     const shot = async (file: string) => (await front(), writeFileSync(file, Buffer.from((await send("Page.captureScreenshot", { format: "png" }, sessionId)).data, "base64")));
-    return { targetId, sessionId, run, until, click, front, shot };
+    return { targetId, sessionId, run, until, still, click, front, shot };
   }
 
   // The extension's background script. Staying attached also keeps it awake.

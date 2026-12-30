@@ -48,6 +48,7 @@ let from: { on: HTMLButtonElement; x: number; y: number } | null = null;
 window.addEventListener("pointerdown", (e) => {
   const on = e.isTrusted && under(e);
   from = on ? { on, x: e.clientX, y: e.clientY } : null;
+  if (on === button && !busy) look();
 }, true);
 window.addEventListener("click", (e) => {
   if (!e.isTrusted) return;
@@ -124,6 +125,12 @@ function soon() {
   if (busy || performance.now() - told < 60_000) return;
   told = performance.now();
   void send({ do: "soon" });
+}
+
+// The mouse is down on the button. Looking the film up now saves the time until it comes up again.
+function look() {
+  const video = askPlayer();
+  if (video?.id && video.id === address()) void send({ do: "look", video });
 }
 
 let busy = false;

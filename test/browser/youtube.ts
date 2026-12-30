@@ -106,7 +106,20 @@ try {
       first = await playing("");
       await tab.run("document.getElementById('dibs-button').click()"); // scripted, so it must be ignored
       must((await worker.run("standIn.calls.length")) === 0, "a scripted click was counted");
+      // The mouse goes down on the button and is dragged away: the film is looked up, and that is all.
+      const spot = await tab.still("#dibs-button");
+      const mouse = (type: string, at: object) => brave.send("Input.dispatchMouseEvent", { type, ...at, ...(type === "mouseMoved" ? {} : { button: "left", clickCount: 1 }) }, tab.sessionId);
+      const looked = "standIn.calls.filter((c) => c.includes('/3/search/')).length";
+      await mouse("mouseMoved", spot);
+      await mouse("mousePressed", spot);
+      await worker.until(looked, "the look-up while the mouse is down", 5000);
+      const away = { x: spot.x - 160, y: spot.y + 60 };
+      await mouse("mouseMoved", away);
+      await mouse("mouseReleased", away);
+      await new Promise((r) => setTimeout(r, 500));
+      must((await events()).length === 0 && !(await tab.run(message)), "a press that was dragged away did something");
       const said = await press();
+      must((await worker.run(looked)) === 1, "the click looked the film up again");
       if (shots) await tab.shot(`${shots}/click.png`);
       const made = await events();
       must(/^Dibs on /.test(said) && /Undo/.test(said), said);
@@ -124,8 +137,8 @@ try {
     });
     await check("the connections are opened when the mouse reaches the button, without saying which video", async () => {
       const calls = (await worker.run("standIn.calls")) as string[];
-      must(calls[0] === "GET api.themoviedb.org/3/configuration" && calls[1]?.includes("/3/search/"), calls.join(", "));
-      return calls[0]!;
+      must(calls.slice(0, 2).includes("GET api.themoviedb.org/3/configuration"), calls.join(", "));
+      return "GET api.themoviedb.org/3/configuration";
     });
     await check("a second click makes nothing new", async () => {
       const said = await press();
@@ -165,9 +178,8 @@ try {
     });
     await check("offline: a plain reason, and the click goes through later", async () => {
       await worker.run("standIn.down = true, 1");
-      const said = await press();
-      must(/Couldn't reach TMDB\. Your click is saved\./.test(said), said);
-      await worker.run("standIn.down = false, 1");
+      const said = await press().finally(() => worker.run("standIn.down = false, 1"));
+      must(/Couldn't reach (?:TMDB|Google Calendar)\. Your click is saved\./.test(said), said);
       const r = await page.run("chrome.runtime.sendMessage({ do: 'retry' })");
       must(r.left === 0 && (await events()).length === 2, JSON.stringify(r));
       return "saved, then retried";
