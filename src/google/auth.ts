@@ -78,9 +78,11 @@ export async function freshToken(o: { clientId?: string; hint?: string }): Promi
 }
 export const forgetToken = () => chrome.storage.session.remove("token");
 
-// Takes back the permission at Google's end too.
-export async function revoke(): Promise<void> {
-  const t = await savedToken();
+// Takes back every permission at Google's end too. That needs a token that still works, so an
+// expired one is renewed first. False means Google still remembers the yes.
+export async function revoke(o: { clientId?: string; hint?: string }): Promise<boolean> {
+  const token = await freshToken(o).catch(() => undefined);
   await forgetToken();
-  if (t) await fetch("https://oauth2.googleapis.com/revoke", { method: "POST", body: new URLSearchParams({ token: t.value }) }).catch(() => {});
+  if (!token) return false;
+  return fetch("https://oauth2.googleapis.com/revoke", { method: "POST", body: new URLSearchParams({ token }) }).then((r) => r.ok, () => false);
 }

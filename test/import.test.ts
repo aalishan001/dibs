@@ -1,10 +1,12 @@
 // Every event here is made up.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { again, WAITS } from "../src/core/again.ts";
 import { matchEvent, movedTo, readEvent, type Row } from "../src/core/import.ts";
-import type { GEvent } from "../src/google/calendar.ts";
+import { CalendarError, type GEvent } from "../src/google/calendar.ts";
+import { mainCalendar } from "../src/google/main.ts";
 import { act } from "../src/work/actions.ts";
-import { applyImport, moveOwn, undoImport, untouched } from "../src/work/import.ts";
+import { applyImport, doneAlready, moveOwn, undoImport, untouched } from "../src/work/import.ts";
 import { sync } from "../src/work/sync.ts";
 import { fakeCalendar, fakeLookup, fakeMain, fakeStore, film } from "./fakes.ts";
 
@@ -98,6 +100,7 @@ test("apply adds a block and hidden fields, and nothing else changes", async () 
   assert.equal(e.get("tik")!.extendedProperties!.private!.type, "ticket");
   assert.deepEqual(untouched(listed, await main.list("", ""), new Set(["rel", "old", "tik", "tv"])), { same: 2, changed: [] });
   assert.equal(deps.cal.state.calls, 0); // the Dibs calendar isn't involved
+  assert.deepEqual((await main.list("", "")).filter((e) => !doneAlready(deps.store.data.list)(e)).map((e) => e.id), ["bday", "rep"]); // nothing is offered twice
 });
 
 test("a typed date and a later ticket are one entry, marked watched", async () => {
@@ -135,17 +138,94 @@ test("the backup is saved before the first change", async () => {
   assert.equal(first, false);
 });
 
-test("the network goes away halfway: only what was written is in the list, and a second run finishes it", async () => {
+test("the network goes away halfway: what was written is in the list, the rest is handed back and can be finished", async () => {
   const { main, deps, done } = await run(false, (m) => { m.state.failAfter = 1; });
-  assert.equal(done.done, 1);
-  assert.match(done.skipped.join(), /Couldn't reach Google Calendar/);
+  assert.deepEqual([done.done, done.left.length], [1, 3]);
+  assert.match(done.stopped!, /Couldn't reach Google Calendar/);
   assert.equal(Object.keys(deps.store.data.list).length, 1);
   main.state.failAfter = Infinity;
-  const rows: Row[] = [];
-  for (const e of await main.list("", "")) { const f = readEvent(e); if (f && f.name !== "Asha birthday" && !e.extendedProperties?.private?.dibs) rows.push(await matchEvent(f, deps.lookup)); }
-  const again = await applyImport(rows, main, deps.store, NOW);
-  assert.deepEqual([again.done, Object.keys(deps.store.data.list).length, deps.store.data.imports.length], [3, 3, 2]);
+  const again = await applyImport(done.left, main, deps.store, NOW, { more: true });
+  assert.deepEqual([again.done, again.stopped, Object.keys(deps.store.data.list).length], [3, undefined, 3]);
   assert.equal((main.state.all.get("rel")!.description!.match(/--- Dibs ---/g) ?? []).length, 1);
+  // Both halves are one import, so one undo takes all of it back.
+  assert.equal(deps.store.data.imports.length, 1);
+  assert.deepEqual([(await undoImport(main, deps.store)).restored, deps.store.data.list, deps.store.data.imports], [4, {}, []]);
+  assert.ok([...main.state.all.values()].every((e) => !e.extendedProperties?.private?.dibs && !e.description?.includes("Dibs")));
+});
+
+test("one event Google won't let anyone change doesn't stop the others", async () => {
+  const { main, deps, done } = await run(false, (m) => { m.state.refuse.add("tik"); });
+  assert.deepEqual([done.done, done.left, done.stopped, done.titles], [3, [], undefined, 3]);
+  assert.match(done.listOnly.join(), /^Purani Haveli: Google Calendar answered 403/);
+  assert.equal(deps.store.data.list["movie:2"]!.state, "watched"); // the ticket still counts
+  assert.deepEqual([(await undoImport(main, deps.store)).restored, deps.store.data.list], [3, {}]);
+});
+
+test("the page was closed halfway: a marked event that never got to the list can be finished, once", async () => {
+  const { main, deps, rows } = await run();
+  deps.store.data.list = {};
+  deps.store.data.imports = [];
+  const listed = await main.list("", "");
+  assert.ok(!listed.some(doneAlready({})));
+  const again = rows.map((r) => ({ ...r, found: { ...r.found, event: listed.find((e) => e.id === r.found.event.id)! } }));
+  assert.equal((await applyImport(again, main, deps.store, NOW)).done, 4);
+  assert.equal(main.state.all.get("old")!.description!.match(/--- Dibs ---/g)!.length, 1);
+  assert.deepEqual((await undoImport(main, deps.store)).notes, []);
+  assert.equal(main.state.all.get("old")!.description, "with popcorn");
+  assert.deepEqual([main.state.all.get("old")!.extendedProperties!.private, main.state.all.get("rel")!.extendedProperties!.private], [{}, { other: "app" }]);
+});
+
+test("an undo that stops halfway says so, keeps the backup, and finishes the second time", async () => {
+  const { main, deps } = await run();
+  main.state.failAfter = main.state.patches + 1;
+  const first = await undoImport(main, deps.store);
+  assert.match(first.stopped!, /Couldn't reach/);
+  assert.deepEqual([first.restored, deps.store.data.imports.length, Object.keys(deps.store.data.list).length], [1, 1, 3]);
+  main.state.failAfter = Infinity;
+  const second = await undoImport(main, deps.store);
+  assert.deepEqual([second.restored, second.stopped, deps.store.data.imports, deps.store.data.list], [3, undefined, [], {}]);
+});
+
+test("nothing left to change: no empty import is kept", async () => {
+  const { deps, done } = await run(false, (m) => { for (const e of m.state.all.values()) e.updated = "2026-12-29T01:00:00Z"; });
+  assert.deepEqual([done.done, done.skipped.length, deps.store.data.imports], [0, 4, []]);
+});
+
+test("300 events and a Google that keeps saying it's busy: all of them get done, and undone", async (t) => {
+  WAITS.splice(0, WAITS.length, 0, 0, 0, 0, 0);
+  t.mock.method(Math, "random", () => 0);
+  const many = Array.from({ length: 300 }, (_, i) => typed(`e${i}`, `Film Number ${i}`, "2027-01-08"));
+  const google = fakeMain(many);
+  let [asked, busy, waits] = [0, 0, 0];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    // Every fifth answer is a refusal of one of the kinds that pass, and one is no answer at all.
+    if (++asked % 5 === 0) {
+      const kind = ++busy % 4;
+      if (kind === 0) throw new TypeError("Failed to fetch");
+      return Response.json({ error: { errors: [{ reason: kind === 1 ? "rateLimitExceeded" : "backendError" }] } }, { status: kind === 1 ? 403 : kind === 2 ? 429 : 503 });
+    }
+    const id = decodeURIComponent(new URL(url).pathname.split("/events/")[1] ?? "");
+    if (!id) return Response.json({ items: await google.list("", "") });
+    return Response.json(init.method === "PATCH" ? await google.patch(id, JSON.parse(String(init.body))) : await google.get(id));
+  });
+  const main = mainCalendar("made-up", () => waits++);
+  const db = many.map((_, i) => film({ tmdbId: i + 1, title: `Film Number ${i}`, india: { theatre: "2027-01-08" } }));
+  const store = fakeStore();
+  const rows = (await main.list("a", "b")).map((e): Row => ({ found: readEvent(e)!, work: db[Number(e.id.slice(1))]!, slot: "theatre", sure: true, why: "" }));
+  const seen: number[] = [];
+  const done = await applyImport(rows, main, store, NOW, { progress: (n) => seen.push(n) });
+  assert.deepEqual([done.done, done.titles, done.stopped, done.left, done.wrong, seen.at(-1)], [300, 300, undefined, [], [], 300]);
+  assert.ok(waits > 50, `${waits} waits`);
+  assert.deepEqual([(await undoImport(main, store)).restored, store.data.list], [300, {}]);
+});
+
+test("only failures that pass are tried again", async () => {
+  WAITS.splice(0, WAITS.length, 0, 0);
+  for (const [e, tries] of [[new CalendarError(0, ""), 3], [new CalendarError(403, "userRateLimitExceeded"), 3], [new CalendarError(500, ""), 3], [new CalendarError(403, "quotaExceeded"), 1], [new CalendarError(401, "authError"), 1], [new CalendarError(400, "eventTypeRestriction"), 1], [new Error("a bug"), 1]] as const) {
+    let n = 0;
+    await assert.rejects(again(async () => { n++; throw e; }), e);
+    assert.equal(n, tries, e.message);
+  }
 });
 
 test("an event that changed while the table was open is skipped", async () => {

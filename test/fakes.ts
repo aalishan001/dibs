@@ -88,7 +88,7 @@ export function fakeStore(): Store & { data: Data } {
 // The user's own calendar. "replaces" picks which of the two ways Google might treat hidden fields.
 export function fakeMain(events: GEvent[], replaces = false) {
   const all = new Map(events.map((e) => [e.id, structuredClone({ status: "confirmed", updated: "2026-12-01T00:00:00Z", eventType: "default", ...e })]));
-  const state = { all, patches: 0, failAfter: Infinity, savedFirst: true, beforePatch: () => {} };
+  const state = { all, patches: 0, failAfter: Infinity, refuse: new Set<string>(), beforePatch: () => {} };
   const main: Main & { state: typeof state } = {
     state,
     list: async () => [...all.values()].map((e) => structuredClone(e)),
@@ -96,6 +96,7 @@ export function fakeMain(events: GEvent[], replaces = false) {
     async patch(id, change: any) {
       state.beforePatch();
       if (++state.patches > state.failAfter) throw new CalendarError(0, "");
+      if (state.refuse.has(id)) throw new CalendarError(403, "forbiddenForNonOrganizer");
       const e: any = all.get(id);
       if (e.eventType === "fromGmail" && Object.keys(change).some((k) => k !== "extendedProperties")) throw new CalendarError(400, "eventTypeRestriction");
       const { extendedProperties, ...rest } = change;

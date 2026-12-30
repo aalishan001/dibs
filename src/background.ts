@@ -78,7 +78,10 @@ async function answer(m: Message, fromPage: boolean): Promise<unknown> {
     return undo ? alone(() => undoClaim(undo, deps)) : { text: "Too late to undo. You can still change it in your list." };
   }
   if (!fromPage) return { text: "Not allowed." };
-  if (m.do === "disconnect") { await revoke(); return { text: "Disconnected. Your calendar and list stay as they are." }; }
+  if (m.do === "disconnect") {
+    const done = await revoke((await store.load()).settings);
+    return { done, text: done ? "Disconnected. Your calendar and list stay as they are." : "Dibs has forgotten your sign-in, but couldn't tell Google. To take the permission back there too, remove Dibs at myaccount.google.com/connections." };
+  }
   if (m.do === "sync") return alone(() => sync(deps, (done, all) => void chrome.storage.session.set({ progress: { done, all } }))).finally(() => chrome.storage.session.remove("progress"));
   if (m.do === "retry") return alone(() => retryPending(deps));
   if (m.do === "act") return { text: await alone(() => act(m.action, deps)) };

@@ -6,6 +6,7 @@ export class CalendarError extends Error {
   constructor(status: number, reason: string) {
     super(
       status === 0 ? "Couldn't reach Google Calendar."
+      : status === 401 ? "The Google sign-in ended."
       : reason === "accessNotConfigured" ? "Turn on the Google Calendar API in your Google project, wait a minute, and try again."
       : status === 429 || /ratelimit|quota/i.test(reason) ? "Google Calendar is busy. Try again in a minute."
       : `Google Calendar answered ${status}${reason ? ` (${reason})` : ""}.`,
@@ -15,12 +16,12 @@ export class CalendarError extends Error {
   }
 }
 
-export async function call<T>(token: string, method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T>(token: string, method: string, path: string, body?: unknown, patience = 10_000): Promise<T> {
   const res = await fetch(API + path, {
     method,
     headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(patience),
   }).catch(() => { throw new CalendarError(0, ""); });
   if (res.status === 204) return undefined as T;
   const json = await res.json().catch(() => ({}));

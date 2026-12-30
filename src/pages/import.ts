@@ -1,13 +1,14 @@
 // The import, one step at a time. Nothing is sent to TMDB and nothing is
 // written before the button for it is pressed.
+import { indianDay } from "../core/dates.ts";
 import { sayDay, tmdbLink } from "../core/events.ts";
 import { type Found, matchEvent, readEvent, type Row } from "../core/import.ts";
 import { getToken, type Token } from "../google/auth.ts";
 import type { GEvent } from "../google/calendar.ts";
 import { type Main, mainCalendar, READ, WRITE } from "../google/main.ts";
 import { alone, browserStore as store } from "../store/store.ts";
-import { tmdb } from "../tmdb/client.ts";
-import { applyImport, RANGE, undoImport, untouched } from "../work/import.ts";
+import { TmdbError, tmdb } from "../tmdb/client.ts";
+import { applyImport, doneAlready, RANGE, undoImport, untouched } from "../work/import.ts";
 import { ask, byId, h, link, saveFile } from "./dom.ts";
 import { sayIfOld } from "./fresh.ts";
 
@@ -17,15 +18,21 @@ const step = byId("step");
 const status = byId("status");
 const say = (...what: (Node | string)[]) => { status.replaceChildren(...what); status.hidden = !what.length; };
 
+// Closing the page while events are being changed gets the browser's own warning first.
+let writing = false;
+addEventListener("beforeunload", (e) => { if (writing) e.preventDefault(); });
+const guarded = async <T>(work: () => Promise<T>): Promise<T> => { writing = true; try { return await alone(work); } finally { writing = false; } };
+
 // Both permissions live only in this page's memory. Closing it forgets them.
 let tokens: Record<string, Token> = {};
 async function calendar(scope: string): Promise<Main> {
   const held = tokens[scope];
-  if (held && held.expiresAt - Date.now() > 60_000) return mainCalendar(held.value);
+  const slow = () => say("Google Calendar is busy. Dibs waits a moment and carries on by itself...");
+  if (held && held.expiresAt - Date.now() > 60_000) return mainCalendar(held.value, slow);
   const { clientId, hint } = (await store.load()).settings;
   if (!clientId) throw new Error("Connect Google Calendar in Settings first.");
   tokens[scope] = await getToken({ clientId, silent: false, scope, ...(hint ? { hint } : {}) });
-  return mainCalendar(tokens[scope].value);
+  return mainCalendar(tokens[scope].value, slow);
 }
 
 function button(text: string, work: () => Promise<void>, main = false) {
@@ -40,7 +47,7 @@ const ticks = (box: HTMLElement) => [...box.querySelectorAll<HTMLInputElement>("
 const when = (e: Found) => sayDay(e.day);
 
 async function start() {
-  const { imports } = await store.load();
+  const { imports, settings } = await store.load();
   const last = imports.at(-1);
   step.replaceChildren(
     h("p", {}, "This finds the films and series you already have in your main calendar, adds them to your list, and adds details to those events."),
@@ -51,17 +58,36 @@ async function start() {
       h("li", {}, "Applying saves a backup first, and can be undone.")),
     h("p", { class: "soft" }, "It never changes a title, day, time, reminder, guest or your own text. Repeating events, birthdays, trips and events with guests or a video call are skipped."),
     h("div", { class: "bar" }, button("Read my calendar", read, true)),
-    last ? h("div", {}, h("h2", {}, "Last import"), h("p", {}, `${sayDay(last.at.slice(0, 10))}, ${last.events.length} events.`), undoBar()) : "");
+    last ? h("div", {}, h("h2", {}, imports.length > 1 ? `Your last import, of ${imports.length} you can undo` : "Your last import"), h("p", {}, `${whenRun(last.at)}, ${many(last.events.length, "event")}.`), undoBar()) : "",
+    settings.clientId ? takeBack() : "");
 }
+
+const many = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+const whenRun = (at: string) => `${sayDay(indianDay(at))} at ${new Date(at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}`;
+
+// Google remembers a yes until it is taken back, whether or not an import was finished.
+const takeBack = () => h("div", {},
+  h("h2", {}, "Take the wider permission back"),
+  h("p", { class: "soft" }, "If you said yes to Google on this page, Dibs forgets that when you close it, but Google still remembers. This takes everything back at Google, then asks for the everyday permission again, which covers only the Dibs calendar."),
+  h("div", { class: "bar" }, button("Take it back", async () => {
+    tokens = {};
+    const r = await ask<{ done: boolean; text: string }>({ do: "disconnect" });
+    if (!r.done) return say(r.text);
+    say("Taken back. ", (await ask({ do: "connect" })).text);
+  })));
 
 const undoBar = () => h("div", { class: "bar" },
   button("Undo that import", async () => {
     if (!confirm("Take back the last import? Your events go back to how they were, and titles it added leave your list.")) return;
     say("Undoing...");
     const main = await calendar(WRITE);
-    const r = await alone(() => undoImport(main, store));
+    const r = await guarded(() => undoImport(main, store));
+    if (r.stopped) delete tokens[WRITE];
     await start();
-    say(`${r.restored} events put back.`, notes(r.notes));
+    const more = (await store.load()).imports.length;
+    say(`${many(r.restored, "event")} put back.`,
+      r.stopped ? ` Not finished: ${r.stopped} Press "Undo that import" again to do the rest.` : more ? ` An earlier import is still in place. You can undo it below.` : " Nothing from an import is left in your calendar.",
+      notes(r.notes));
   }),
   button("Save the backup as a file", async () => {
     const run = (await store.load()).imports.at(-1);
@@ -80,8 +106,9 @@ async function read() {
   const main = await calendar(READ);
   say("Reading your calendar...");
   const events = await main.list(...RANGE);
-  const done = events.filter((e) => e.extendedProperties?.private?.dibs).length;
-  const found = events.filter((e) => !e.extendedProperties?.private?.dibs).map(readEvent).filter((f): f is Found => !!f);
+  const isDone = doneAlready((await store.load()).list);
+  const done = events.filter(isDone).length;
+  const found = events.filter((e) => !isDone(e)).map(readEvent).filter((f): f is Found => !!f);
   say();
   if (!found.length) return void step.replaceChildren(h("p", {}, `${events.length} events read. ${done ? `${done} are imported already, and there` : "There"} are no other films or series to look for.`));
   choose(events, found, done);
@@ -100,15 +127,33 @@ function choose(events: GEvent[], found: Found[], done: number) {
     }, true)));
 }
 
-async function lookUp(events: GEvent[], found: Found[]) {
+async function lookUp(events: GEvent[], found: Found[], had: Row[] = []) {
   const { tmdbKey } = (await store.load()).settings;
   if (!tmdbKey) throw new Error("Add your TMDB key in Settings first.");
-  const api = tmdb(tmdbKey);
-  const rows: Row[] = [];
+  const api = tmdb(tmdbKey, true);
+  const rows: Row[] = [...had];
+  const missed: Found[] = [];
   const queue = [...found];
-  const worker = async () => { for (let f; (f = queue.shift()); ) { rows.push(await matchEvent(f, api)); say(`Looked up ${rows.length} of ${found.length}...`); } };
+  let reason = "";
+  let inARow = 0;
+  const worker = async () => {
+    for (let f; (f = queue.shift()); ) {
+      try {
+        rows.push(await matchEvent(f, api));
+        inARow = 0;
+      } catch (e) {
+        // One name that fails is set aside. A wrong key, or six failures in a row, means the rest would fail too.
+        missed.push(f);
+        reason = e instanceof Error ? e.message : "Something went wrong.";
+        if ((e instanceof TmdbError && e.status === 401) || ++inARow >= 6) missed.push(...queue.splice(0));
+      }
+      say(`Looked up ${rows.length - had.length} of ${found.length}...`);
+    }
+  };
   await Promise.all(Array.from({ length: 6 }, worker));
-  say();
+  if (missed.length && !rows.length) throw new Error(`${reason} Nothing could be looked up. Press the button to try again.`);
+  if (missed.length) say(`${reason} ${missed.length} of ${found.length} names were not looked up. `, button("Look those up again", () => lookUp(events, missed, rows)));
+  else say();
   table(events, rows.sort((a, b) => Number(b.sure) - Number(a.sure) || a.found.day.localeCompare(b.found.day)));
 }
 
@@ -139,28 +184,26 @@ function table(events: GEvent[], rows: Row[]) {
     h("div", { class: "bar" }, matched.length ? apply : "", count, button("Start again", start)));
 }
 
-async function write(events: GEvent[], rows: Row[]) {
-  say("Google asks once more, because writing needs its own permission...");
+const touched = new Set<string>(); // every event this page has changed, so the check afterwards leaves them out
+async function write(events: GEvent[], rows: Row[], more = false) {
+  say(more ? "Signing in again..." : "Google asks once more, because writing needs its own permission...");
   const main = await calendar(WRITE);
   say("Saving a backup...");
-  const r = await alone(() => applyImport(rows, main, store, Date.now(), (n) => say(`${n} of ${rows.length} events done...`)));
+  const r = await guarded(() => applyImport(rows, main, store, Date.now(), { more, progress: (n) => say(`${n} of ${rows.length} events done...`) }));
+  if (r.stopped) delete tokens[WRITE]; // it may be the sign-in that ended, so the rest starts with a new one
+  for (const x of rows) if (!r.left.includes(x)) touched.add(x.found.event.id);
   say("Checking that nothing else changed...");
-  const check = untouched(events, await main.list(...RANGE), new Set(rows.map((x) => x.found.event.id)));
+  // The events are written by now, so a check that fails must not hide what happened.
+  const check = await main.list(...RANGE).then((after) => untouched(events, after, new Set([...touched, ...r.left.map((x) => x.found.event.id)])), () => null);
   step.replaceChildren(
-    h("p", {}, `${r.done} events now have details, and ${r.titles} titles are in your list.`),
-    h("p", {}, `Compared with before: ${check.same} other events are exactly the same${check.changed.length ? `, and ${check.changed.length} changed in the meantime:` : "."}`), notes(check.changed),
+    h("p", {}, `${many(r.done, "event")} now ${r.done === 1 ? "has" : "have"} details, and ${many(r.titles, "title")} went into your list.`),
+    r.stopped ? h("div", { class: "bad" }, h("p", {}, `Not finished: ${r.stopped} ${many(r.left.length, "event")} left to do. Nothing is lost, and you can carry on from here.`), h("div", { class: "bar" }, button("Do the rest", () => write(events, r.left, true), true))) : "",
+    r.listOnly.length ? h("div", {}, h("h2", {}, "In your list only"), h("p", {}, "Google didn't let Dibs change these events, so they stay as they were."), notes(r.listOnly)) : "",
+    ...(check ? [h("p", {}, `Compared with before: ${check.same} other events are exactly the same${check.changed.length ? `, and ${check.changed.length} changed in the meantime:` : "."}`), notes(check.changed)] : [h("p", {}, "Google didn't answer when Dibs wanted to compare your other events with how they were before. Dibs never writes to those.")]),
     r.wrong.length ? h("div", { class: "bad" }, "These changed in a way they should not have. Undo the import and report it:", notes(r.wrong)) : "",
     r.skipped.length ? h("div", {}, h("h2", {}, "Skipped"), notes(r.skipped)) : "",
     undoBar(),
-    h("h2", {}, "Take the wider permission back"),
-    h("p", {}, "Dibs has already forgotten it, but Google still remembers that you said yes. This takes everything back at Google, then asks for the everyday permission again, which covers only the Dibs calendar."),
-    h("div", { class: "bar" }, button("Take it back", async () => {
-      const wide = tokens[WRITE] ?? tokens[READ];
-      if (wide) await fetch("https://oauth2.googleapis.com/revoke", { method: "POST", body: new URLSearchParams({ token: wide.value }) });
-      tokens = {};
-      await chrome.storage.session.remove("token");
-      say((await ask({ do: "connect" })).text);
-    })));
+    takeBack());
   say();
 }
 

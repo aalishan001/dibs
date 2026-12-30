@@ -1,3 +1,4 @@
+import { again } from "../core/again.ts";
 import type { Candidate, Work } from "../core/entry.ts";
 import type { Lookup } from "../core/match.ts";
 
@@ -88,16 +89,19 @@ export function readWork(m: any, kind: Work["kind"]): Work {
   };
 }
 
+type Ask = (path: string, query: Record<string, string>) => Promise<any>;
 const LANGUAGES = "en,hi,ta,te,ml,kn,bn,mr,pa,gu,null";
 
-export async function getWork(key: string, kind: Work["kind"], id: number): Promise<Work> {
+async function getWork(ask: Ask, kind: Work["kind"], id: number): Promise<Work> {
   const extra = kind === "movie" ? "release_dates,videos,watch/providers" : "videos,watch/providers";
-  return readWork(await get(key, `/${kind === "movie" ? "movie" : "tv"}/${id}`, { append_to_response: extra, include_video_language: LANGUAGES }), kind);
+  return readWork(await ask(`/${kind === "movie" ? "movie" : "tv"}/${id}`, { append_to_response: extra, include_video_language: LANGUAGES }), kind);
 }
 
-export function tmdb(key: string): Lookup {
+// A long job is patient: it waits and tries again when TMDB is slow or busy.
+export function tmdb(key: string, patient = false): Lookup {
+  const ask: Ask = (path, query) => (patient ? again(() => get(key, path, query)) : get(key, path, query));
   return {
-    search: async (name, kind, year) => readCandidates(await get(key, SEARCH[kind], { query: name.slice(0, 120), include_adult: "false", ...(year ? { year: String(year) } : {}) }), kind),
-    details: (c) => getWork(key, c.kind, c.tmdbId),
+    search: async (name, kind, year) => readCandidates(await ask(SEARCH[kind], { query: name.slice(0, 120), include_adult: "false", ...(year ? { year: String(year) } : {}) }), kind),
+    details: (c) => getWork(ask, c.kind, c.tmdbId),
   };
 }
