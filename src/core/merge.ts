@@ -80,6 +80,7 @@ export function applyDecision(existing: Entry | undefined, d: Decision, videoId:
     state,
     events: { ...(existing?.events ?? {}) },
     videos: [...new Set([...(existing?.videos ?? []), ...(videoId ? [videoId] : [])])].slice(-20),
+    ...(existing?.tickets ? { tickets: existing.tickets } : {}),
     origin: existing?.origin ?? "click",
     ...(d.matched ? { tmdbAt: at } : existing?.tmdbAt ? { tmdbAt: existing.tmdbAt } : {}),
     history: history.slice(-50),

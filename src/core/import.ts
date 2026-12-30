@@ -109,6 +109,7 @@ export function addToList(list: List, row: Row, now: number): Entry {
     e.history = e.history.filter((h) => h.what !== "added by hand");
   }
   e.history.push({ at, what: found.kind === "ticket" ? `ticket for ${found.day} in your calendar` : `your own calendar event on ${found.day}` });
+  if (found.kind === "ticket") e.tickets = [...new Set([...(e.tickets ?? []), found.event.id])].slice(-50);
   if (found.kind === "ticket" && found.day < today) e.state = "watched";
   const slot: Slot = found.kind === "ticket" ? "theatre" : row.slot;
   // A ticket's day is when the user went, not the release, so the two are never compared.

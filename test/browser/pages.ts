@@ -53,7 +53,7 @@ function standIns() {
       if (t.ends !== undefined && t.ends-- <= 0) w.signedOut = true;
       if (w.signedOut) return no(401, "authError"); // until someone signs in again
       const { extendedProperties, ...rest } = JSON.parse(init.body);
-      if (e.eventType === "fromGmail" && Object.keys(rest).length) return json(400, { error: { errors: [{ reason: "eventTypeRestriction" }] } });
+      if (e.eventType === "fromGmail") return no(400, "badRequest");
       const hidden = { ...e.extendedProperties?.private, ...extendedProperties.private };
       for (const k of Object.keys(hidden)) if (hidden[k] === null) delete hidden[k];
       Object.assign(e, rest, { extendedProperties: { private: hidden }, updated: new Date().toISOString() });
@@ -106,16 +106,16 @@ try {
     await press("Apply");
     await shows("Take the wider permission back", "the result");
     const text = await page.run("document.getElementById('step').innerText");
-    must(/2 events now have details, and 2 titles went into your list/.test(text) && /4 other events are exactly the same/.test(text), text);
+    must(/1 event now has details, and 2 titles went into your list. 1 ticket is noted there too/.test(text) && /5 other events are exactly the same/.test(text), text);
     const changed = await page.run(`(() => { const old = JSON.parse(before); return events.filter((e, i) => JSON.stringify(e) !== JSON.stringify(old[i])).map((e) => [e.id, e.summary, e.location ?? "", !!e.description]); })()`);
-    must(JSON.stringify(changed) === JSON.stringify([["a", "CHAAR DIWAARI MOVIE", "", true], ["b", "Movie: Purani Haveli", "Made Up Cinema", false]]), JSON.stringify(changed));
+    must(JSON.stringify(changed) === JSON.stringify([["a", "CHAAR DIWAARI MOVIE", "", true]]), JSON.stringify(changed));
     const kept = await page.run("Promise.all([chrome.storage.local.get(), chrome.storage.session.get()]).then((s) => JSON.stringify(s))");
     must(!kept.includes("events.owned"), "the wide permission was stored");
-    return "2 changed, 4 the same, no wide permission stored";
+    return "1 changed, 5 the same with the ticket among them, no wide permission stored";
   });
   await check("import: undo puts the events back", async () => {
     await press("Undo that import");
-    await shows("2 events put back", "the undo");
+    await shows("1 event put back", "the undo");
     const same = await page.run(`(() => { const old = JSON.parse(before); return events.every((e, i) => ["summary", "start", "end", "location"].every((k) => JSON.stringify(e[k]) === JSON.stringify(old[i][k])) && (e.description ?? "") === (old[i].description ?? "") && !e.extendedProperties?.private?.dibs); })()`);
     must(same, "an event is not as it was");
     must((await page.run("chrome.storage.local.get('list').then((s) => Object.keys(s.list).length)")) === 0, "titles were left in the list");
@@ -125,7 +125,7 @@ try {
     await page.run(`(() => {
       for (let i = 0; i < 40; i++) events.push({ id: "m" + i, status: "confirmed", updated: "2026-12-01T00:00:00Z", eventType: "default", summary: "Chaar Diwaari", description: "", start: { date: "2027-01-08" }, end: { date: "2027-01-09" } });
       before = JSON.stringify(events);
-      trouble = { refuse: "b", busy: 3, ends: 25 };
+      trouble = { refuse: "a", busy: 3, ends: 25 };
     })()`);
     await press("Read my calendar");
     await shows("Look like films or series", "the names");
@@ -134,19 +134,19 @@ try {
     await press("Apply");
     await shows("Not finished:", "the stop");
     const text = await page.run("document.getElementById('step').innerText");
-    must(/25 events now have details/.test(text) && /1[4-6] events left to do/.test(text) && /In your list only/.test(text), text);
+    must(/25 events now have details/.test(text) && /1[3-6] events left to do/.test(text) && /In your list only/.test(text), text);
     if (shots) await page.shot(`${shots}/import-stopped.png`);
-    await page.run("trouble = { refuse: 'b' }; 1");
+    await page.run("trouble = { refuse: 'a' }; 1");
     await press("Do the rest");
     await page.until("!document.body.innerText.includes('Not finished:') && document.body.innerText.includes('exactly the same')", "the rest", 8000);
     const marked = await page.run("events.filter((e) => e.extendedProperties?.private?.dibs).length");
-    must(marked === 41, `${marked} of 41 events have details`);
-    must(/4 other events are exactly the same/.test(await page.run("document.getElementById('step').innerText")), "the comparison");
+    must(marked === 40, `${marked} of 40 events have details`);
+    must(/5 other events are exactly the same/.test(await page.run("document.getElementById('step').innerText")), "the comparison");
     await press("Undo that import");
     await shows("Nothing from an import is left", "the undo");
     const same = await page.run(`(() => { const old = JSON.parse(before); return events.every((e, i) => (e.description ?? "") === (old[i].description ?? "") && !e.extendedProperties?.private?.dibs); })()`);
     must(same, "an event is not as it was");
-    return "25, then the other 16, then one undo for all 41";
+    return "25, then the other 15, then one undo for all 40";
   });
   await check("uninstall, reinstall, restore: the list comes back", async () => {
     const entry = { id: "movie:1", kind: "movie", title: "Chaar Diwaari", genres: ["Drama"], where: "theatre", platforms: [], dates: { theatre: { day: "2027-01-08", precision: "day", status: "confirmed", source: "tmdb-in", checkedAt: "2026-12-29T00:00:00Z" } }, state: "dated", events: {}, videos: ["made_up_vid"], origin: "click", history: [] };

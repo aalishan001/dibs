@@ -3,13 +3,13 @@ const API = "https://www.googleapis.com/calendar/v3";
 export class CalendarError extends Error {
   status: number;
   reason: string;
-  constructor(status: number, reason: string) {
+  constructor(status: number, reason: string, words = "") {
     super(
       status === 0 ? "Couldn't reach Google Calendar."
       : status === 401 ? "The Google sign-in ended."
       : reason === "accessNotConfigured" ? "Turn on the Google Calendar API in your Google project, wait a minute, and try again."
       : status === 429 || /ratelimit|quota/i.test(reason) ? "Google Calendar is busy. Try again in a minute."
-      : `Google Calendar answered ${status}${reason ? ` (${reason})` : ""}.`,
+      : `Google Calendar answered ${status}${reason ? ` (${reason})` : ""}.${words && !/^bad request$/i.test(words) ? ` It says: ${words}` : ""}`,
     );
     this.status = status;
     this.reason = reason;
@@ -25,8 +25,14 @@ export async function call<T>(token: string, method: string, path: string, body?
   }).catch(() => { throw new CalendarError(0, ""); });
   if (res.status === 204) return undefined as T;
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new CalendarError(res.status, String(json?.error?.errors?.[0]?.reason ?? "").slice(0, 80));
+  if (!res.ok) throw new CalendarError(res.status, String(json?.error?.errors?.[0]?.reason ?? "").slice(0, 80), String(json?.error?.message ?? "").slice(0, 160));
   return json as T;
+}
+
+// Before it writes to an address, the browser asks Google if it may, and that takes a trip of its own.
+// Asking while TMDB is still answering saves the wait. Nothing comes back but a yes, which holds for an hour.
+export async function openCalendar(token: string, calendarId: string): Promise<void> {
+  await fetch(`${API}/calendars/${encodeURIComponent(calendarId)}/events`, { method: "HEAD", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(10_000) });
 }
 
 // Plain calendar days. UTC is used only to count, so no time zone can shift the day.

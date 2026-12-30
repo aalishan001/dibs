@@ -30,6 +30,8 @@ export function readEntry(raw: any): Entry | null {
   if (Number.isInteger(raw.season) && raw.season > 0) e.season = raw.season;
   if (Number.isInteger(raw.minutes) && raw.minutes > 0) e.minutes = raw.minutes;
   for (const k of ["language", "hint", "asks", "tmdbAt"] as const) { const v = str(raw[k], 300); if (v) e[k] = v; }
+  const tickets = strs(raw.tickets, 1024);
+  if (tickets.length) e.tickets = tickets;
   for (const slot of ["theatre", "ott", "premiere"] as Slot[]) {
     const d = raw.dates?.[slot];
     if (d && DAY.test(d.day) && !Number.isNaN(Date.parse(d.day))) {

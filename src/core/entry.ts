@@ -30,6 +30,7 @@ export type Entry = {
   state: "waiting" | "dated" | "look" | "out" | "watched" | "dropped";
   events: Partial<Record<Slot, EventRecord>>;
   videos: string[]; // YouTube ids
+  tickets?: string[]; // ids of the ticket events in the user's own calendar. Dibs never changes those
   origin: "click" | "import" | "manual";
   tmdbAt?: string; // when TMDB's details were last fetched: they may be kept for 6 months
   asks?: string; // something only the user can decide, such as an event they moved themselves

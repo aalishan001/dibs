@@ -6,6 +6,7 @@ import { matchEvent, movedTo, readEvent, type Row } from "../src/core/import.ts"
 import { CalendarError, type GEvent } from "../src/google/calendar.ts";
 import { mainCalendar } from "../src/google/main.ts";
 import { act } from "../src/work/actions.ts";
+import { fromBackup, toBackup } from "../src/store/backup.ts";
 import { applyImport, doneAlready, moveOwn, undoImport, untouched } from "../src/work/import.ts";
 import { sync } from "../src/work/sync.ts";
 import { fakeCalendar, fakeLookup, fakeMain, fakeStore, film } from "./fakes.ts";
@@ -91,16 +92,34 @@ async function run(replaces = false, before?: (m: ReturnType<typeof fakeMain>) =
 
 test("apply adds a block and hidden fields, and nothing else changes", async () => {
   const { main, deps, listed, done } = await run();
-  assert.deepEqual([done.done, done.titles, done.skipped, done.wrong], [4, 3, [], []]);
+  assert.deepEqual([done.done, done.tickets, done.titles, done.skipped, done.wrong, done.listOnly], [3, 1, 3, [], [], []]);
   const e = main.state.all;
   assert.match(e.get("rel")!.description!, /^--- Dibs ---\nFilm, Hindi, Drama[\s\S]*--- end of Dibs ---$/);
   assert.match(e.get("old")!.description!, /^with popcorn\n\n--- Dibs ---/);
-  assert.equal(e.get("tik")!.description, undefined);
   assert.deepEqual(e.get("rel")!.extendedProperties!.private, { other: "app", dibs: "movie:1", type: "theatre", v: "1" });
-  assert.equal(e.get("tik")!.extendedProperties!.private!.type, "ticket");
-  assert.deepEqual(untouched(listed, await main.list("", ""), new Set(["rel", "old", "tik", "tv"])), { same: 2, changed: [] });
+  // The ticket is among the events that are exactly as they were.
+  assert.deepEqual(untouched(listed, await main.list("", ""), new Set(["rel", "old", "tv"])), { same: 3, changed: [] });
   assert.equal(deps.cal.state.calls, 0); // the Dibs calendar isn't involved
   assert.deepEqual((await main.list("", "")).filter((e) => !doneAlready(deps.store.data.list)(e)).map((e) => e.id), ["bday", "rep"]); // nothing is offered twice
+});
+
+test("two tickets for one film are both remembered, also in a backup, and never written to", async () => {
+  const main = fakeMain([ticket("t1", "Purani Haveli", "2026-06-14"), ticket("t2", "Purani Haveli", "2026-06-20")]);
+  const store = fakeStore();
+  const rows = await Promise.all((await main.list("", "")).map((e) => matchEvent(readEvent(e)!, fakeLookup(DB))));
+  const done = await applyImport(rows, main, store, NOW);
+  assert.deepEqual([done.done, done.tickets, done.titles, main.state.patches], [0, 2, 1, 0]);
+  const { list } = fromBackup(toBackup(store.data.list, undefined, "2026-12-29T00:00:00Z"));
+  assert.deepEqual(list["movie:2"]!.tickets, ["t1", "t2"]);
+  assert.ok((await main.list("", "")).every(doneAlready(list)));
+  await sync({ now: () => NOW, lookup: fakeLookup(DB), cal: fakeCalendar(), store });
+  assert.deepEqual(store.data.list["movie:2"]!.tickets, ["t1", "t2"]); // a sync keeps them
+  assert.deepEqual([(await undoImport(main, store)).notes, store.data.list, main.state.patches], [[], {}, 0]);
+});
+
+test("a refusal is shown in Google's own words", () => {
+  assert.equal(new CalendarError(400, "invalid", "Invalid start time.").message, "Google Calendar answered 400 (invalid). It says: Invalid start time.");
+  assert.equal(new CalendarError(400, "badRequest", "Bad Request").message, "Google Calendar answered 400 (badRequest).");
 });
 
 test("a typed date and a later ticket are one entry, marked watched", async () => {
@@ -115,7 +134,7 @@ for (const replaces of [false, true]) {
   test(`undo puts every event back exactly (hidden fields ${replaces ? "replaced" : "merged"})`, async () => {
     const { main, deps } = await run(replaces);
     const r = await undoImport(main, deps.store);
-    assert.deepEqual([r.restored, r.notes], [4, []]);
+    assert.deepEqual([r.restored, r.notes], [3, []]);
     const strip = (e: GEvent) => { const { updated: _, extendedProperties: x, description: d, ...rest } = e; return { ...rest, d: d ?? "", hidden: x?.private ?? {} }; };
     assert.deepEqual([...main.state.all.values()].map(strip), fakeMain(mine()).state.all.values().toArray().map(strip));
     assert.deepEqual([deps.store.data.list, deps.store.data.imports], [{}, []]);
@@ -140,25 +159,25 @@ test("the backup is saved before the first change", async () => {
 
 test("the network goes away halfway: what was written is in the list, the rest is handed back and can be finished", async () => {
   const { main, deps, done } = await run(false, (m) => { m.state.failAfter = 1; });
-  assert.deepEqual([done.done, done.left.length], [1, 3]);
+  assert.deepEqual([done.done, done.tickets, done.left.length], [1, 1, 2]);
   assert.match(done.stopped!, /Couldn't reach Google Calendar/);
   assert.equal(Object.keys(deps.store.data.list).length, 1);
   main.state.failAfter = Infinity;
   const again = await applyImport(done.left, main, deps.store, NOW, { more: true });
-  assert.deepEqual([again.done, again.stopped, Object.keys(deps.store.data.list).length], [3, undefined, 3]);
+  assert.deepEqual([again.done, again.stopped, Object.keys(deps.store.data.list).length], [2, undefined, 3]);
   assert.equal((main.state.all.get("rel")!.description!.match(/--- Dibs ---/g) ?? []).length, 1);
   // Both halves are one import, so one undo takes all of it back.
   assert.equal(deps.store.data.imports.length, 1);
-  assert.deepEqual([(await undoImport(main, deps.store)).restored, deps.store.data.list, deps.store.data.imports], [4, {}, []]);
+  assert.deepEqual([(await undoImport(main, deps.store)).restored, deps.store.data.list, deps.store.data.imports], [3, {}, []]);
   assert.ok([...main.state.all.values()].every((e) => !e.extendedProperties?.private?.dibs && !e.description?.includes("Dibs")));
 });
 
 test("one event Google won't let anyone change doesn't stop the others", async () => {
-  const { main, deps, done } = await run(false, (m) => { m.state.refuse.add("tik"); });
-  assert.deepEqual([done.done, done.left, done.stopped, done.titles], [3, [], undefined, 3]);
-  assert.match(done.listOnly.join(), /^Purani Haveli: Google Calendar answered 403/);
-  assert.equal(deps.store.data.list["movie:2"]!.state, "watched"); // the ticket still counts
-  assert.deepEqual([(await undoImport(main, deps.store)).restored, deps.store.data.list], [3, {}]);
+  const { main, deps, done } = await run(false, (m) => { m.state.refuse.add("rel"); });
+  assert.deepEqual([done.done, done.left, done.stopped, done.titles], [2, [], undefined, 3]);
+  assert.match(done.listOnly.join(), /^CHAAR DIWAARI: Google Calendar answered 403/);
+  assert.equal(deps.store.data.list["movie:1"]!.state, "dated"); // the list has it all the same
+  assert.deepEqual([(await undoImport(main, deps.store)).restored, deps.store.data.list], [2, {}]);
 });
 
 test("the page was closed halfway: a marked event that never got to the list can be finished, once", async () => {
@@ -168,7 +187,7 @@ test("the page was closed halfway: a marked event that never got to the list can
   const listed = await main.list("", "");
   assert.ok(!listed.some(doneAlready({})));
   const again = rows.map((r) => ({ ...r, found: { ...r.found, event: listed.find((e) => e.id === r.found.event.id)! } }));
-  assert.equal((await applyImport(again, main, deps.store, NOW)).done, 4);
+  assert.equal((await applyImport(again, main, deps.store, NOW)).done, 3);
   assert.equal(main.state.all.get("old")!.description!.match(/--- Dibs ---/g)!.length, 1);
   assert.deepEqual((await undoImport(main, deps.store)).notes, []);
   assert.equal(main.state.all.get("old")!.description, "with popcorn");
@@ -183,7 +202,7 @@ test("an undo that stops halfway says so, keeps the backup, and finishes the sec
   assert.deepEqual([first.restored, deps.store.data.imports.length, Object.keys(deps.store.data.list).length], [1, 1, 3]);
   main.state.failAfter = Infinity;
   const second = await undoImport(main, deps.store);
-  assert.deepEqual([second.restored, second.stopped, deps.store.data.imports, deps.store.data.list], [3, undefined, [], {}]);
+  assert.deepEqual([second.restored, second.stopped, deps.store.data.imports, deps.store.data.list], [2, undefined, [], {}]);
 });
 
 test("nothing left to change: no empty import is kept", async () => {

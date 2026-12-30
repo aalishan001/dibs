@@ -41,12 +41,13 @@ function hiddenBefore(e: GEvent): Record<string, string> {
 // An event is done when the film it belongs to is in the list. One that Dibs marked but never got to list,
 // because the page was closed halfway, counts as not done, so it can be finished.
 export function doneAlready(list: List): (e: GEvent) => boolean {
-  const ids = new Set(Object.values(list).flatMap((e) => Object.values(e.events).filter((r) => r.calendarId === MAIN).map((r) => r.eventId)));
+  const ids = new Set(Object.values(list).flatMap((e) => [...(e.tickets ?? []), ...Object.values(e.events).filter((r) => r.calendarId === MAIN).map((r) => r.eventId)]));
   return (e) => ids.has(e.id) || !!list[dibsOf(e) ?? ""];
 }
 
 export type Applied = {
   done: number; // events with details now
+  tickets: number; // only read: they are in the list, and the events stay as they were
   titles: number;
   listOnly: string[]; // Google refused to change the event, so only the list has it
   skipped: string[];
@@ -57,7 +58,7 @@ export type Applied = {
 type Run = { progress?: (n: number) => void; more?: boolean }; // more: the rest of an import that stopped
 
 export async function applyImport(rows: Row[], main: Main, store: Store, now: number, { progress = () => {}, more = false }: Run = {}): Promise<Applied> {
-  const out: Applied = { done: 0, titles: 0, listOnly: [], skipped: [], wrong: [], left: [] };
+  const out: Applied = { done: 0, tickets: 0, titles: 0, listOnly: [], skipped: [], wrong: [], left: [] };
   const data = await store.load();
   const chosen = rows.filter((r) => r.work).sort((a, b) => a.found.day.localeCompare(b.found.day));
 
@@ -95,10 +96,16 @@ export async function applyImport(rows: Row[], main: Main, store: Store, now: nu
   await each(ready, async (r) => {
     if (stopped) return;
     const before = copies.get(r.found.event.id)!;
+    const finish = () => {
+      finished.add(before.id);
+      if (finished.size % 20 === 0) void saveList();
+      progress(finished.size);
+    };
+    // Gmail made this event. Google refuses changes to it, and the list can hold everything there is to say.
+    if (r.found.kind === "ticket") return void (out.tickets++, finish());
     const entry = entries.get(before.id)!;
-    const hidden = { ...before.extendedProperties?.private, dibs: entry.id, type: r.found.kind === "ticket" ? "ticket" : r.slot, v: "1" };
-    // Google doesn't let anyone change the text of an event that Gmail made.
-    const text = r.found.kind === "typed" && entry.dates[r.slot] ? { description: withBlock(withoutBlock(before.description ?? ""), eventText(entry, r.slot, entry.dates[r.slot]!)) } : {};
+    const hidden = { ...before.extendedProperties?.private, dibs: entry.id, type: r.slot, v: "1" };
+    const text = entry.dates[r.slot] ? { description: withBlock(withoutBlock(before.description ?? ""), eventText(entry, r.slot, entry.dates[r.slot]!)) } : {};
     try {
       const after = await main.patch(before.id, { ...text, extendedProperties: { private: hidden } });
       out.done++;
@@ -110,9 +117,7 @@ export async function applyImport(rows: Row[], main: Main, store: Store, now: nu
       if (status === 404 || status === 410) return void (gone.add(before.id), out.skipped.push(`${r.found.name}: the event is gone`));
       out.listOnly.push(`${r.found.name}: ${why(e)}`);
     }
-    finished.add(before.id);
-    if (finished.size % 20 === 0) void saveList();
-    progress(finished.size);
+    finish();
   });
   await saveList();
 
@@ -160,6 +165,9 @@ export async function undoImport(main: Main, store: Store): Promise<Undone> {
     const e = list[id];
     if (!e) continue;
     for (const [slot, r] of Object.entries(e.events)) if (r.calendarId === MAIN && ours.has(r.eventId)) delete e.events[slot as Slot];
+    const tickets = (e.tickets ?? []).filter((t) => !ours.has(t));
+    if (tickets.length) e.tickets = tickets;
+    else delete e.tickets;
     if (!before && e.origin === "import" && !Object.keys(e.events).length && !e.videos.length) delete list[id];
     else if (before && e.state === "watched" && before.state !== "watched") e.state = before.state;
   }

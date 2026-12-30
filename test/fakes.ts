@@ -98,7 +98,8 @@ export function fakeMain(events: GEvent[], replaces = false) {
       if (++state.patches > state.failAfter) throw new CalendarError(0, "");
       if (state.refuse.has(id)) throw new CalendarError(403, "forbiddenForNonOrganizer");
       const e: any = all.get(id);
-      if (e.eventType === "fromGmail" && Object.keys(change).some((k) => k !== "extendedProperties")) throw new CalendarError(400, "eventTypeRestriction");
+      // Google's guide says hidden fields are allowed here. The real one refused them.
+      if (e.eventType === "fromGmail") throw new CalendarError(400, "badRequest", "Bad Request");
       const { extendedProperties, ...rest } = change;
       Object.assign(e, rest);
       if (extendedProperties) {

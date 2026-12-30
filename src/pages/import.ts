@@ -165,14 +165,17 @@ function table(events: GEvent[], rows: Row[]) {
     h("td", {}, r.found.event.summary ?? "", h("div", { class: "soft" }, when(r.found))),
     h("td", {}, link(tmdbLink(r.work!.kind === "movie" ? `movie:${r.work!.tmdbId}` : `tv:${r.work!.tmdbId}${r.season ? `:s${r.season}` : ""}`), `${r.work!.title}${r.season ? ` S${r.season}` : ""}`), h("div", { class: "soft" }, r.work!.kind === "series" ? "Series" : "Film")),
     h("td", {}, r.why),
-    h("td", {}, r.found.kind === "ticket" ? "A list entry. In the event: hidden fields only" : "A list entry. In the event: details at the end of the description"));
+    h("td", {}, r.found.kind === "ticket" ? "A list entry. The ticket itself isn't changed" : "A list entry. In the event: details at the end of the description"));
   const body = h("tbody", {}, ...matched.map(line));
   const count = h("span", { class: "soft" });
   const apply = button("Apply", async () => {
     const chosen = new Set(ticks(body).filter((t) => t.checked).map((t) => t.value));
     if (!chosen.size) return say("Nothing is ticked.");
-    if (!confirm(`Add details to ${chosen.size} events in your main calendar? A backup is saved first, and you can undo it.`)) return;
-    await write(events, matched.filter((r) => chosen.has(r.found.event.id)));
+    const rows = matched.filter((r) => chosen.has(r.found.event.id));
+    const tickets = rows.filter((r) => r.found.kind === "ticket").length;
+    const typed = rows.length - tickets;
+    if (!confirm(`${typed ? `Add details to ${many(typed, "event")} in your main calendar?` : "Add these to your list?"}${tickets ? ` ${many(tickets, "ticket")} will only go into your list.` : ""} A backup is saved first, and you can undo it.`)) return;
+    await write(events, rows);
   }, true);
   const recount = () => { count.textContent = `${ticks(body).filter((t) => t.checked).length} of ${matched.length} ticked`; };
   body.addEventListener("change", recount);
@@ -186,17 +189,19 @@ function table(events: GEvent[], rows: Row[]) {
 
 const touched = new Set<string>(); // every event this page has changed, so the check afterwards leaves them out
 async function write(events: GEvent[], rows: Row[], more = false) {
-  say(more ? "Signing in again..." : "Google asks once more, because writing needs its own permission...");
-  const main = await calendar(WRITE);
+  // Tickets are only read, so they don't need the permission to write.
+  const typed = rows.some((r) => r.found.kind === "typed");
+  if (typed) say(more ? "Signing in again..." : "Google asks once more, because writing needs its own permission...");
+  const main = await calendar(typed ? WRITE : READ);
   say("Saving a backup...");
   const r = await guarded(() => applyImport(rows, main, store, Date.now(), { more, progress: (n) => say(`${n} of ${rows.length} events done...`) }));
-  if (r.stopped) delete tokens[WRITE]; // it may be the sign-in that ended, so the rest starts with a new one
-  for (const x of rows) if (!r.left.includes(x)) touched.add(x.found.event.id);
+  if (r.stopped) tokens = {}; // it may be the sign-in that ended, so the rest starts with a new one
+  for (const x of rows) if (x.found.kind === "typed" && !r.left.includes(x)) touched.add(x.found.event.id);
   say("Checking that nothing else changed...");
   // The events are written by now, so a check that fails must not hide what happened.
   const check = await main.list(...RANGE).then((after) => untouched(events, after, new Set([...touched, ...r.left.map((x) => x.found.event.id)])), () => null);
   step.replaceChildren(
-    h("p", {}, `${many(r.done, "event")} now ${r.done === 1 ? "has" : "have"} details, and ${many(r.titles, "title")} went into your list.`),
+    h("p", {}, `${many(r.done, "event")} now ${r.done === 1 ? "has" : "have"} details, and ${many(r.titles, "title")} went into your list.${r.tickets ? ` ${many(r.tickets, "ticket")} ${r.tickets === 1 ? "is" : "are"} noted there too. Gmail made those events, so Dibs leaves them as they are.` : ""}`),
     r.stopped ? h("div", { class: "bad" }, h("p", {}, `Not finished: ${r.stopped} ${many(r.left.length, "event")} left to do. Nothing is lost, and you can carry on from here.`), h("div", { class: "bar" }, button("Do the rest", () => write(events, r.left, true), true))) : "",
     r.listOnly.length ? h("div", {}, h("h2", {}, "In your list only"), h("p", {}, "Google didn't let Dibs change these events, so they stay as they were."), notes(r.listOnly)) : "",
     ...(check ? [h("p", {}, `Compared with before: ${check.same} other events are exactly the same${check.changed.length ? `, and ${check.changed.length} changed in the meantime:` : "."}`), notes(check.changed)] : [h("p", {}, "Google didn't answer when Dibs wanted to compare your other events with how they were before. Dibs never writes to those.")]),
