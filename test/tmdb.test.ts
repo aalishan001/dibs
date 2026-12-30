@@ -26,11 +26,11 @@ test("reads a series: seasons without the specials", () => {
 
 test("empty and broken answers are empty, not a crash", () => {
   for (const bad of [{}, { genres: "x", videos: null, seasons: {}, release_dates: { results: 5 } }]) assert.deepEqual(readWork(bad, "movie").trailers, []);
-  assert.deepEqual(readCandidates(null, false), []);
-  assert.deepEqual(readCandidates({ results: [{ media_type: "person", id: 1, name: "Someone" }] }, false), []);
+  assert.deepEqual(readCandidates(null, "any"), []);
+  assert.deepEqual(readCandidates({ results: [{ media_type: "person", id: 1, name: "Someone" }] }, "any"), []);
 });
 
 test("search results keep films and series apart", () => {
-  const found = readCandidates({ results: [{ media_type: "movie", id: 1, title: "A", release_date: "2027-01-01" }, { media_type: "tv", id: 2, name: "B", first_air_date: "" }] }, false);
+  const found = readCandidates({ results: [{ media_type: "movie", id: 1, title: "A", release_date: "2027-01-01" }, { media_type: "tv", id: 2, name: "B", first_air_date: "" }] }, "any");
   assert.deepEqual(found.map((c) => [c.kind, c.tmdbId, c.day]), [["movie", 1, "2027-01-01"], ["series", 2, undefined]]);
 });

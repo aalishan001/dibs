@@ -31,12 +31,15 @@ const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 const dayOf = (v: unknown) => (/^\d{4}-\d{2}-\d{2}/.test(text(v)) ? text(v).slice(0, 10) : undefined);
 const INDIAN = new Set(["hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "or", "as", "bho"]);
 
-export function readCandidates(json: any, series: boolean): Candidate[] {
+type Kind = Parameters<Lookup["search"]>[1];
+const SEARCH: Record<Kind, string> = { any: "/search/multi", series: "/search/tv", movie: "/search/movie" };
+
+export function readCandidates(json: any, kind: Kind): Candidate[] {
   return list(json?.results)
-    .filter((r) => series || r.media_type === "movie" || r.media_type === "tv")
+    .filter((r) => kind !== "any" || r.media_type === "movie" || r.media_type === "tv")
     .slice(0, 20)
     .map((r) => {
-      const tv = series || r.media_type === "tv";
+      const tv = kind === "series" || r.media_type === "tv";
       const day = dayOf(tv ? r.first_air_date : r.release_date);
       return {
         kind: tv ? ("series" as const) : ("movie" as const),
@@ -94,7 +97,7 @@ export async function getWork(key: string, kind: Work["kind"], id: number): Prom
 
 export function tmdb(key: string): Lookup {
   return {
-    search: async (name, kind) => readCandidates(await get(key, kind === "series" ? "/search/tv" : "/search/multi", { query: name.slice(0, 120), include_adult: "false" }), kind === "series"),
+    search: async (name, kind, year) => readCandidates(await get(key, SEARCH[kind], { query: name.slice(0, 120), include_adult: "false", ...(year ? { year: String(year) } : {}) }), kind),
     details: (c) => getWork(key, c.kind, c.tmdbId),
   };
 }

@@ -1,10 +1,10 @@
 // Made-up trailers against a made-up film database. Every name, channel and id is invented.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decide, type Decision } from "../src/core/decide.ts";
-import { indianDay } from "../src/core/dates.ts";
+import { readVideo } from "../src/core/brain.ts";
+import type { Decision } from "../src/core/decide.ts";
 import type { Candidate, Work } from "../src/core/entry.ts";
-import { findWork, type Lookup } from "../src/core/match.ts";
+import type { Lookup } from "../src/core/match.ts";
 import { closeness, parseTitle } from "../src/core/titles.ts";
 
 const NOW = Date.parse("2026-12-29T18:30:00+05:30");
@@ -34,12 +34,23 @@ const DB: Work[] = [
   work({ tmdbId: 24, title: "Ticket: Aakhri Local", language: "mr", india: { theatre: "2027-02-19" } }),
   work({ tmdbId: 25, title: "Ticket", india: { theatre: "2014-06-06" } }),
   work({ tmdbId: 23, title: "Harbour", language: "en", indian: false, world: "2011-02-05" }),
+  work({ tmdbId: 26, title: "Chhupa Rustam", language: "te", india: { theatre: "2026-12-04" }, platforms: ["Netflix"] }), // left theatres, on its way to a platform
+  work({ tmdbId: 27, title: "Meera and Sons", language: "ta", india: { theatre: "2026-12-04" }, trailers: ["meera_offic"], platforms: ["ZEE5"] }),
+  ...Array.from({ length: 25 }, (_, i) => work({ tmdbId: 100 + i, title: "Toofan", world: `${1980 + i}-05-01` })), // a name used again and again
+  work({ tmdbId: 130, title: "Toofan", language: "te", india: { theatre: "2027-05-27" } }),
+  work({ tmdbId: 131, title: "Saaya", language: "ko", indian: false, world: "2027-01-20" }),
+  work({ tmdbId: 132, title: "Saaya", language: "en", indian: false, world: "2027-02-20" }),
+  work({ tmdbId: 133, title: "Nodi", language: "bn", india: { theatre: "2027-01-22" } }),
+  work({ tmdbId: 134, title: "Nodi", language: "hi", india: { theatre: "2027-02-26" } }),
+  work({ tmdbId: 135, title: "Kinara", india: { theatre: "2027-10-08" } }),
 ];
 let calls = 0;
 const api: Lookup = {
-  async search(name, kind) {
+  // Like TMDB: at most 20 results, and only a search by year reaches the ones after that.
+  async search(name, kind, year) {
     calls++;
-    return DB.filter((w) => (kind === "any" || w.kind === "series") && closeness(name, w.title) >= 0.4)
+    return DB.filter((w) => (kind === "any" || w.kind === kind) && closeness(name, w.title) >= 0.4 && (!year || [w.india.theatre, w.world].some((d) => d?.startsWith(String(year)))))
+      .slice(0, 20)
       .map((w): Candidate => { const day = w.india.theatre ?? w.world; return { kind: w.kind, tmdbId: w.tmdbId, title: w.title, original: w.original, language: w.language, ...(day ? { day } : {}) }; });
   },
   async details(c) { calls++; return DB.find((w) => w.tmdbId === c.tmdbId)!; },
@@ -48,11 +59,10 @@ const api: Lookup = {
 type Clip = { id?: string; title: string; about?: string; channel?: string; out?: string };
 async function click(c: Clip): Promise<Decision> {
   const v = { id: c.id ?? "unlisted_id", title: c.title, description: c.about ?? "", channel: c.channel ?? "Some Label", published: c.out ?? "2026-12-20T10:00:00-08:00" };
-  const parsed = parseTitle(v.title, v.channel, v.description);
   calls = 0;
-  const match = parsed.not && parsed.not !== "no trailer word" ? { how: "none" as const } : await findWork(v.id, indianDay(v.published), parsed, api);
+  const { decision } = await readVideo(v, api, NOW);
   assert.ok(calls <= 4, `${calls} calls to the film database`);
-  return decide(v, parsed, match, NOW);
+  return decision;
 }
 
 // What we expect: result, then "slot day status" for each date.
@@ -104,7 +114,8 @@ const cases: [string, Clip, string, string[], Partial<Decision>?][] = [
   ["an old trailer with an old date", { title: "Quiet Lantern S2 | Official Trailer", about: "Streaming on Netflix from 24 September", channel: "Netflix India", out: "2021-09-09T10:00:00+05:30" }, "out", ["premiere 2021-09-24 confirmed"]],
   // Not sure
   ["two films with one name at once", { title: "Parchhai | Official Teaser" }, "look", []],
-  ["two films with one name, but the text is clear", { title: "Parchhai | Official Teaser | In Cinemas 5 March 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-03-05 confirmed", "ott 2027-04-30 expected"], { matched: false }],
+  ["two films with one name, but only one has that day", { title: "Parchhai | Official Teaser | In Cinemas 5 March 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-03-05 confirmed", "ott 2027-04-30 expected"], { id: "movie:8" }],
+  ["two films with one name, and neither has that day", { title: "Parchhai | Official Teaser | In Cinemas 19 March 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-03-19 confirmed", "ott 2027-05-14 expected"], { matched: false }],
   ["part 3 is not part 2", { title: "Teen Tigada 3 - Trailer" }, "dated", ["theatre 2027-05-28 confirmed", "ott 2027-07-23 expected"], { id: "movie:10" }],
   ["part 4 is neither", { title: "Teen Tigada 4 - Teaser" }, "waiting", [], { matched: false }],
   ["a shorter name is not the same film", { title: "Harbour Lights | Trailer | In Theaters March 5, 2027" }, "dated", ["theatre 2027-03-05 india-unconfirmed", "ott 2027-04-30 expected"], { matched: false }],
@@ -123,6 +134,27 @@ const cases: [string, Clip, string, string[], Partial<Decision>?][] = [
   ["a list of films, with words a trailer has too", { title: "New films in cinemas January 2027 | Film Chatter" }, "look", []],
   ["a release poster for a film TMDB knows", { title: "Chaar Diwaari | In Cinemas 8 January 2027" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { id: "movie:1" }],
   ["many days under one unknown name", { title: "January Dhamaka | Official Promo", about: "In cinemas 1 January 2027\nIn cinemas 8 January 2027, only in cinemas, grand release in theatres\nIn cinemas 14 January 2027" }, "look", []],
+  // The second round of real trailers, retold the same way
+  ["left theatres, and the platform names the day", { title: "Chhupa Rustam | Official Trailer | Netflix India", about: "Watch Chhupa Rustam on Netflix, out 31 December in Telugu, Tamil and Hindi.", channel: "Netflix India" }, "dated", ["theatre 2026-12-04 confirmed", "ott 2026-12-31 confirmed"], { platforms: ["Netflix"] }],
+  ["the platform's day is not the theatre day", { id: "meera_offic", title: "Meera and Sons | Official Trailer | Tamil ZEE5 | Premieres 15th January", about: "Streaming from 15th January, only on ZEE5.", channel: "ZEE5", out: "2026-12-26T10:00:00+05:30" }, "dated", ["theatre 2026-12-04 confirmed", "ott 2027-01-15 confirmed"]],
+  ["the same with a space in the channel's name, and the day only in the title", { id: "meera_offic", title: "Meera and Sons | Official Trailer | Tamil | Premieres 15th January", channel: "Zee 5", out: "2026-12-26T10:00:00+05:30" }, "dated", ["theatre 2026-12-04 confirmed", "ott 2027-01-15 confirmed"]],
+  ["a day with its own place in the title", { title: "Ghar Wapsi - Official Teaser | Director One \u0964 Some Label \u0964 Actor One | 14 January 2027", channel: "Tiny Films India", out: "2026-11-01T10:00:00+05:30" }, "dated", ["theatre 2027-01-14 confirmed", "ott 2027-03-11 expected"], { title: "Ghar Wapsi" }],
+  ["a day in the title that is only the upload's", { title: "Ghar Wapsi - Official Teaser | Hindi | 20 December 2026", out: "2026-12-20T10:00:00+05:30" }, "waiting", []],
+  ["a day in the title that is the trailer's", { title: "Ghar Wapsi | Hindi Trailer out on | 4 January 2027", out: "2026-12-20T10:00:00+05:30" }, "waiting", []],
+  ["watch now, from the platform", { title: "Lal Kothi | Official Trailer | ZEE5 Original | Watch Now", about: "Watch Lal Kothi, full series here", channel: "ZEE5" }, "out", [], { platforms: ["ZEE5"] }],
+  ["watch on a platform, soon", { title: "Lal Kothi | Official Trailer | Watch on ZEE5 | Coming Soon", channel: "ZEE5" }, "waiting", []],
+  ["watch now, from someone who isn't a platform", { title: "Lal Kothi | Official Trailer | Watch Now", channel: "Tiny Films India" }, "waiting", []],
+  ["a studio named after its platform makes films for theatres", { title: "Raat Ki Rani | Teaser | In Cinemas January 2027", channel: "hoichoi studios" }, "dated", ["theatre 2027-01-01 confirmed"], { platforms: [] }],
+  ["a new film with a name used many times", { title: "Toofan Title Glimpse (Telugu) | Actor One", about: "Unleashing worldwide on 27.05.27" }, "dated", ["theatre 2027-05-27 confirmed", "ott 2027-06-24 expected"], { id: "movie:130" }],
+  ["Bengali script, and only foreign films with that name", { title: "Saaya (\u099b\u09be\u09af\u09bc\u09be) | Teaser | Actor One" }, "waiting", [], { matched: false, language: "bn" }],
+  ["Bengali script picks the Bengali film", { title: "Nodi (\u09a8\u09a6\u09c0) | Teaser | Actor One" }, "dated", ["theatre 2027-01-22 confirmed", "ott 2027-03-19 expected"], { id: "movie:133" }],
+  ["the same name, but months apart", { title: "Kinara | Official Trailer | In Cinemas 8 January 2027", channel: "Tiny Films India" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"], { matched: false }],
+  ["a new trailer moves the day by weeks", { title: "Chaar Diwaari | New Trailer | In Cinemas 19 February 2027" }, "dated", ["theatre 2027-02-19 confirmed", "ott 2027-04-16 expected"], { id: "movie:1" }],
+  ["a streaming film's short run in a few theatres", { title: "Paper Moonlight Official Trailer", about: "In select theaters : May 6" }, "dated", ["theatre 2027-05-06 india-unconfirmed"]],
+  ["nobody knows it, and the description only repeats the title", { title: "DHAMAAL GHAR 5 OFFICIAL TRAILER | Hindi Movie Trailer | IN THEATER 31 Dec 2027", about: "DHAMAAL GHAR 5 OFFICIAL TRAILER | Hindi Movie Trailer | IN THEATER 31 Dec 2027", channel: "Some Fan" }, "look", []],
+  ["the same laziness about a film TMDB knows is fine", { title: "Chaar Diwaari Official Trailer | Actor One", about: "Chaar Diwaari Official Trailer | Actor One" }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"]],
+  ["fan-made, but only the description admits it", { title: "RAAT KI RANI - OFFICIAL TRAILER | Actor One | 2027", about: "On this channel I make mashup / fan-made / concept trailer videos." }, "not a trailer", []],
+  ["TMDB lists the trailer, so a line about fan-made copies doesn't matter", { id: "chaar_offic", title: "Chaar Diwaari | Official Trailer", about: "Beware of fan-made copies." }, "dated", ["theatre 2027-01-08 confirmed", "ott 2027-03-05 expected"]],
   // Not trailers
   ["a song", { title: "Dil Ka Safar - Full Video Song | Chaar Diwaari | Singer Two", about: "In cinemas 8 January 2027" }, "not a trailer", []],
   ["a lyric video", { title: "Tum Ho (Lyrical) | Chaar Diwaari" }, "not a trailer", []],

@@ -1,9 +1,9 @@
 [
   { "name": "Netflix", "words": ["netflix"], "channels": ["netflix"] },
   { "name": "Prime Video", "words": ["prime video", "amazon prime", "primevideo"], "channels": ["prime video"] },
-  { "name": "JioHotstar", "words": ["jiohotstar", "jio hotstar", "hotstar", "jiocinema", "jio cinema"], "channels": ["hotstar"] },
+  { "name": "JioHotstar", "words": ["jiohotstar", "jio hotstar", "hotstar", "jiocinema", "jio cinema"], "channels": ["hotstar", "jiohotstar"] },
   { "name": "Sony LIV", "words": ["sony liv", "sonyliv"], "channels": ["sony liv", "sonyliv"] },
-  { "name": "ZEE5", "words": ["zee5", "zee 5"], "channels": ["zee5"] },
+  { "name": "ZEE5", "words": ["zee5", "zee 5"], "channels": ["zee5", "zee 5"] },
   { "name": "Apple TV", "words": ["apple tv"], "channels": ["apple tv"] },
   { "name": "Aha", "words": ["on aha", "aha video", "aha original", "ahavideoin", "aha tamil", "aha telugu"], "channels": ["aha videoin", "aha tamil", "aha"] },
   { "name": "Sun NXT", "words": ["sun nxt", "sunnxt"], "channels": ["sun nxt"] },

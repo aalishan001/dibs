@@ -1,8 +1,8 @@
 // One click, from video to calendar. Everything it needs is passed in, so it can be tested without a browser.
-import { decide } from "../core/decide.ts";
+import { readVideo } from "../core/brain.ts";
 import { indianDay } from "../core/dates.ts";
 import type { Entry, Video } from "../core/entry.ts";
-import { findWork, type Lookup } from "../core/match.ts";
+import type { Lookup } from "../core/match.ts";
 import { applyDecision, findSame } from "../core/merge.ts";
 import { Plain } from "../core/plain.ts";
 import { NOT_TRAILER, sayAdded, sayAlready, sayLook, sayOttOnly, sayOut, sayWaiting } from "../core/say.ts";
@@ -35,8 +35,7 @@ export async function claim(video: Video, deps: Deps): Promise<Outcome> {
   }
 
   async function work(): Promise<Outcome> {
-    const match = await findWork(video.id, indianDay(video.published), parsed, deps.lookup);
-    const decision = decide(video, parsed, match, deps.now());
+    const { decision } = await readVideo(video, deps.lookup, deps.now());
     if (decision.result === "not a trailer") return { text: NOT_TRAILER, tone: "info" };
 
     const { list, settings } = await deps.store.load();

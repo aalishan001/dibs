@@ -65,7 +65,7 @@ export function decide(video: Video, parsed: Parsed, match: Match, now: number, 
   const clear = [text.theatre, text.stream].find((d) => d?.sure && d.precision === "day");
   if (parsed.not && match.how !== "certain" && !(parsed.not === "no trailer word" && clear)) return { ...out, result: "not a trailer" };
   // A film TMDB doesn't know needs more than a date: the video may be about many films.
-  if (!work && ((parsed.not && clear) || parsed.weak || text.many)) return { ...out, result: "look", ...(clear ? { hint: clear.words } : {}) };
+  if (!work && ((parsed.not && clear) || parsed.weak || parsed.thin || text.many)) return { ...out, result: "look", ...(clear ? { hint: clear.words } : {}) };
 
   const known = [work?.india.theatre, work?.india.digital, work?.us.theatre, work?.us.digital, work?.world, ...(work?.seasons.map((s) => s.day) ?? [])];
   const theatreText = settle(text.theatre, known, indian, american);
@@ -98,12 +98,16 @@ export function decide(video: Video, parsed: Parsed, match: Match, now: number, 
     else if (world) put("premiere", full(world), "india-unconfirmed", "tmdb-other");
     else if (said) return doubtful(said);
   } else {
-    const said = theatreText ?? plainText;
+    // On a platform's own channel, a later day without the word "theatres" is when it streams.
+    const streams = streamText ?? (channel && plainText?.sure && plainText.day > (work?.india.theatre ?? "9") ? plainText : undefined);
+    const said = theatreText ?? (plainText?.day === streams?.day ? undefined : plainText);
     const forIndia = !!said && (indian || said.india || /\bindia\b/i.test(video.channel));
     const india = real(work?.india.theatre);
     const world = real(work?.us.theatre ?? work?.world);
     const recent = daysBetween(published, today) <= 30;
-    const fresh = match.how === "certain" && recent;
+    // A new video that is weeks away from TMDB knows better, even if only the name says it's the same film.
+    const far = !!said && !!work?.india.theatre && Math.abs(daysBetween(work.india.theatre, said.day)) > 30;
+    const fresh = recent && (match.how === "certain" || (match.how === "close" && far));
     // TMDB is plainly behind if its date had passed when a trailer for a later day came out.
     const behind = !!india && !!said && india < published && said.day >= published;
     const theirs = india ?? world;
@@ -122,9 +126,10 @@ export function decide(video: Video, parsed: Parsed, match: Match, now: number, 
     const theatre = out.dates.theatre;
     if (theatre?.precision === "day") {
       const digital = real(work?.india.digital);
-      if (streamText?.sure && streamText.day > theatre.day) put("ott", streamText, "confirmed", "description");
+      if (streams?.sure && streams.day > theatre.day) put("ott", streams, "confirmed", "description");
       else if (digital && digital > theatre.day) put("ott", full(digital), "confirmed", "tmdb-in");
-      else put("ott", full(expectedOtt(theatre.day, out.language)), "expected", "estimate");
+      // "In select theaters" is a streaming film's short run, so the usual wait says nothing.
+      else if (!/\bselect\s+(?:\w+\s+)?(?:theat(?:re|er)s|cinemas)\b/i.test(theatreText?.words ?? "")) put("ott", full(expectedOtt(theatre.day, out.language)), "expected", "estimate");
     }
   }
 
@@ -144,13 +149,16 @@ export function decide(video: Video, parsed: Parsed, match: Match, now: number, 
 
   const main = out.dates.theatre ?? out.dates.premiere;
   if (!main) {
+    // "Watch now", said by the platform itself. A title gets those words once the film is there.
+    const soon = /\b(?:soon|coming|tomorrow)\b/i.test(`${video.title} ${text.hint ?? ""}`);
+    if (named && !soon && /\b(?:watch now|now streaming|streaming now|watch (?:it )?on)\b/i.test(video.title)) return { ...out, where: "streaming", result: "out" };
     if (match.how === "unsure") return { ...out, result: "look" };
     return { ...out, result: "waiting", ...(text.hint ? { hint: text.hint } : {}) };
   }
   if (main.day >= today) return { ...out, result: "dated" };
   // Already released: only a streaming date still to come is worth an event.
   const ott = out.dates.ott;
-  if (ott && ott.day >= today && !out.platforms.length) return { ...out, result: "dated" };
+  if (ott && ott.day >= today && (ott.status === "confirmed" || !out.platforms.length)) return { ...out, result: "dated" };
   if (ott?.status === "expected") delete out.dates.ott;
   return { ...out, result: "out" };
 }

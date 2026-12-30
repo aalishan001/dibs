@@ -56,7 +56,9 @@ const WORLDWIDE = /\bworld\s?wide\b|\bpan[\s-]india\b/i;
 const STREAM = new RegExp(`\\bstream(?:s|ing)?\\b|\\bott\\b|\\bdigital premiere\\b|\\ball episodes\\b|${platforms.flatMap((p) => p.words).join("|")}`, "i");
 const RELEASE = /\breleas(?:e|es|ing)\b|\barriv(?:e|es|ing)\b|\bcom(?:es|ing)\b|\bout\b|\bfrom\b|\bonly\b|\bhits?\b|\bopens?\b|\bpremieres?\b|\bunleash\w*|\blands?\b|\breturns?\b|\bstarts?\b|\bworld\s?wide\b/i;
 const OTHER = /\b(?:trailer|teaser|song|single|lyric\w*|glimpse|album|audio|music|poster|tickets?|bookings?|launch|event|shoot\w*|birthday|born|anniversary|since|established|copyright|contest|giveaway|interview|episode|festival|paid pre\w+|premiere shows?|previews?|premiered|updated?|published|uploaded|subscribe|recorded)\b|\u00a9/i;
-const BREAK = /[\n|\u2022\u25cf\u00b7!;\uff5c]|\.\s/g;
+const BREAK = /[\n|\u2022\u25cf\u00b7!;\uff5c\u0964]|\.\s/g;
+// "Teaser out on" or "Trailer launch": then a day in the title is the video's, not the film's.
+const VIDEO_DAY = /\b(?:trailer|teaser|glimpse|first look|poster|song|single|lyric\w*)\b[^|]{0,20}\b(?:out(?! now)|on|from|releas\w*|drops?|launch\w*|coming|tomorrow|today)\b/i;
 
 type Raw = { day: string; month?: true; other?: string; at: number; end: number; year: boolean; first: string };
 
@@ -145,7 +147,8 @@ function read(text: string, published: string, inTitle: boolean): Scored[] {
     const stop = Math.min(f.end + 90, ...breaks.filter((b) => b >= f.end).slice(0, 1), clean.length);
     let words = clean.slice(start, stop);
     // A date alone on its line belongs with the lines around it.
-    if (words.replace(f.first, "").replace(/[^\p{L}]/gu, "").length < 4) {
+    const alone = words.replace(f.first, "").replace(/[^\p{L}]/gu, "").length < 4;
+    if (alone) {
       const before = clean.slice(Math.max(0, start - 90), start).trim().split("\n").at(-1) ?? "";
       const after = clean.slice(stop, stop + 90).trim().split("\n")[0] ?? "";
       words = `${before} ${words} ${after}`;
@@ -153,7 +156,9 @@ function read(text: string, published: string, inTitle: boolean): Scored[] {
     const theatre = THEATRE.test(words);
     const stream = STREAM.test(words);
     const release = RELEASE.test(words);
-    if (OTHER.test(words) && !theatre && !(stream && release)) continue;
+    // A day with its own place in a title is the film's, unless it is just the day of the upload.
+    const film = alone && inTitle && Math.abs(daysBetween(published, f.day)) > 1 && !VIDEO_DAY.test(clean);
+    if (OTHER.test(words) && !film && !theatre && !(stream && release)) continue;
     const place = theatre ? "theatre" : stream ? "stream" : WORLDWIDE.test(words) ? "theatre" : "plain";
     const said = WEEKDAY.exec(clean.slice(Math.max(0, f.at - 14), f.at))?.[1]?.toLowerCase();
     const real = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(`${f.day}T00:00:00Z`).getUTCDay()];

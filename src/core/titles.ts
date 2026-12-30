@@ -7,9 +7,11 @@ export type Parsed = {
   season?: number;
   year?: number;
   language?: string;
+  native?: string; // the language of the title's own script, which a dub label can't fake
   platform?: string;
   indian: boolean;
-  not?: "song" | "collection" | "no trailer word";
+  not?: "song" | "collection" | "fan made" | "no trailer word";
+  thin?: true; // the description says nothing but the title again
   weak?: true; // only words like "in cinemas" suggest a trailer, which a list of releases has too
 };
 
@@ -22,6 +24,10 @@ const SONG = words(noise.songs);
 const INDIAN = words([...noise.indian, ...Object.keys(noise.languages).filter((l) => !["english", "korean", "japanese"].includes(l))]);
 const ABROAD = ["en", "ko", "ja"];
 const INDIAN_SCRIPT = /[\u0900-\u0dff]/;
+// Scripts that belong to one language. Devanagari is left out: Hindi and Marathi share it.
+const SCRIPTS: [RegExp, string][] = [[/[\u0985-\u09b9]/, "bn"], [/[\u0a05-\u0a39]/, "pa"], [/[\u0a85-\u0ab9]/, "gu"], [/[\u0b05-\u0b39]/, "or"], [/[\u0b85-\u0bb9]/, "ta"], [/[\u0c05-\u0c39]/, "te"], [/[\u0c85-\u0cb9]/, "kn"], [/[\u0d05-\u0d39]/, "ml"]];
+// What people who cut their own trailers say in the description.
+const FAN = /\bfan[\s-]?made\b|\bmash[\s-]?up\b[^\n]{0,30}\b(?:trailer|video)|\bconcept (?:trailer|teaser)\b|\bunofficial (?:trailer|teaser)\b|\bnot (?:an?|the) (?:official|real) (?:trailer|teaser)\b/i;
 const before = noise.before.map(escape).join("|");
 // "Official Hindi Teaser Trailer 2" and the like, taken out as one piece.
 const PHRASE = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?:${before}|${Object.keys(noise.languages).join("|")})\\s+){0,5}(?:${noise.trailer.map(escape).join("|")})(?:\\s+(?:trailer|teaser|video))?(?:\\s*#?\\d{1,2}(?!\\d))?(?![\\p{L}\\p{N}])`, "giu");
@@ -52,7 +58,8 @@ export function findPlatform(text: string): string | undefined {
 }
 export function channelPlatform(channel: string): string | undefined {
   const lower = channel.toLowerCase().trim();
-  return platforms.find((p) => p.channels.some((c) => (c.length < 5 ? lower === c : lower.startsWith(c) || lower.endsWith(c))))?.name;
+  if (/\b(?:studios?|music)\b/.test(lower)) return undefined; // a platform's film studio also makes films for theatres
+  return platforms.find((p) => p.channels.some((c) => (c.length < 4 ? lower === c : lower.startsWith(c) || lower.endsWith(c))))?.name;
 }
 
 const LANGUAGE = Object.keys(noise.languages).join("|");
@@ -77,14 +84,18 @@ export function parseTitle(title: string, channel = "", description = ""): Parse
   if (NEVER.test(text)) out.not = "collection";
   else if (!isTrailer && SONG.test(text)) out.not = "song";
   else if (!isTrailer && !RELEASE_LINE.test(text)) out.not = "no trailer word";
+  else if (FAN.test(description.slice(0, 5000))) out.not = "fan made";
   else if (!isTrailer) out.weak = true;
+  if (description.trim() && plain(description.slice(0, 600)) === plain(text)) out.thin = true;
 
   const { season } = readSeason(text);
   if (season) out.season = season;
   const year = /(?<!\d)(20[12]\d)(?!\d)/.exec(text);
   if (year) out.year = Number(year[1]);
   const language = Object.entries(noise.languages).find(([name]) => new RegExp(`(?:^|[|(\\[]|trailer|teaser|\\bin)\\s*(?:official\\s+)?${name}\\b`, "i").test(text) || new RegExp(`\\b${name}\\s+(?:official\\s+)?(?:trailer|teaser)`, "i").test(text));
-  const code = language?.[1] ?? languageIn(description, channel);
+  const native = SCRIPTS.filter(([script]) => script.test(text)).map(([, l]) => l);
+  if (native.length === 1) out.native = native[0]!;
+  const code = language?.[1] ?? out.native ?? languageIn(description, channel);
   if (code) out.language = code;
   if (code && !ABROAD.includes(code)) out.indian = true;
   const platform = channelPlatform(channel) ?? findPlatform(text);
@@ -94,7 +105,7 @@ export function parseTitle(title: string, channel = "", description = ""): Parse
   const quoted = /["\u201c\u2018]([^"\u201c\u201d\u2018\u2019]{2,60})["\u201d\u2019]/u.exec(text)?.[1] ?? /(?:^|[\s|:])'([^'|]{2,60})'(?=$|[\s|:,])/u.exec(text)?.[1];
   const parts = text
     .replace(/[([{][^)\]}]{0,60}[)\]}]/g, " | ") // brackets hold notes, not names
-    .split(/\s*[|\u2022\uff5c~]\s*|\s+[-\u2013\u2014]+\s+|\s*\/\/\s*/u);
+    .split(/\s*[|\u2022\uff5c\u0964~]\s*|\s+[-\u2013\u2014]+\s+|\s*\/\/\s*/u);
   for (const part of quoted ? [quoted, ...parts] : parts) {
     if (!part || (RELEASE_LINE.test(part) && DATE_LIKE.test(part))) continue;
     const name = tidy(part.replace(SEASON, " "));

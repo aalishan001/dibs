@@ -43,7 +43,7 @@ async function lookAgain(e: Entry, deps: Deps, today: string): Promise<Match> {
   }
   // Never matched: maybe the film is listed by now.
   const added = firstOf(e)?.said ?? indianDay(e.history[0]?.at ?? "") ?? today;
-  return findWork(e.videos.at(-1) ?? "", added || today, { names: [e.title], indian: true, ...(e.season ? { season: e.season } : {}) }, deps.lookup);
+  return findWork(e.videos.at(-1) ?? "", added || today, { names: [e.title], indian: true, ...(e.season ? { season: e.season } : {}) }, deps.lookup, firstOf(e) ? { said: firstOf(e)!.day } : {});
 }
 
 export async function sync(deps: Deps, progress: (done: number, all: number) => void = () => {}): Promise<Summary> {
@@ -123,7 +123,7 @@ export async function sync(deps: Deps, progress: (done: number, all: number) => 
 export function refreshState(e: Entry, today: string): void {
   const last = [e.dates.theatre, e.dates.premiere, e.dates.ott].filter((d) => !!d).map((d) => d!.day).sort().at(-1);
   if (e.state === "dated" && last && last < today) e.state = "out";
-  else if (e.state === "out" && last && last >= today && !e.platforms.length) e.state = "dated";
+  else if (e.state === "out" && last && last >= today && (!e.platforms.length || e.dates.ott?.status === "confirmed")) e.state = "dated";
   // A month-only date that reaches its 1st waits on the last day of the month instead.
   for (const d of Object.values(e.dates)) {
     if (d.precision === "month" && d.day < today && d.day.slice(0, 7) === today.slice(0, 7)) {
