@@ -4,8 +4,6 @@ One click on a trailer puts the Indian release date in your Google Calendar.
 
 Dibs is a small extension for Brave and Chrome. It adds a button under YouTube videos. Click it on a trailer, and the film or series goes into a calendar called "Dibs" inside your Google Calendar.
 
-**Not released yet.** It works, and the first release is being prepared.
-
 ![One click on a trailer, then the list](docs/click.gif)
 
 Recorded with a made-up film, page and accounts.
@@ -47,8 +45,8 @@ There is no server and no tracking. More in [PRIVACY.md](PRIVACY.md) and [SECURI
 
 ## Install
 
-1. Download the zip from [Releases](https://github.com/aalishan001/dibs/releases) and unzip it into a folder you will keep. Until the first release is there, build it yourself with Node 24 or later: `npm ci`, then `npm run build -- --release`. That makes a `dist` folder.
-2. Open `brave://extensions` or `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and pick that folder. The settings page opens.
+1. From the [latest release](https://github.com/aalishan001/dibs/releases/latest), download the zip whose name starts with `dibs-v`, not "Source code", and unzip it into a folder you will keep.
+2. Open `brave://extensions` or `chrome://extensions`, turn on Developer mode, choose "Load unpacked" and pick the `dibs` folder from the zip. The settings page opens.
 
 Leave Developer mode on. Without it the browser switches off extensions loaded from a folder. To update, replace the files in the same folder and press the reload arrow on Dibs, or open your list and press "Reload Dibs". Until then the browser keeps running the old version. Your list stays.
 
@@ -60,7 +58,7 @@ Then connect your own accounts. Both are free and need no card.
 
 ## For developers
 
-No framework, and nothing from npm is shipped. `npm test` runs the quick tests. `npm run test:brave` clicks through a real Brave with an empty profile and made-up accounts. `npm run build` fails if the extension grows past 100 KB zipped, or past 5 KB on YouTube.
+No framework, and nothing from npm is shipped. You need Node 24 or later. `npm ci`, then `npm run build -- --release`, makes the same files as the release, in `dist`. `npm test` runs the quick tests. `npm run test:brave` clicks through a real Brave with an empty profile and made-up accounts. `npm run build` fails if the extension grows past 100 KB zipped, or past 5 KB on YouTube.
 
 ## Credits
 
