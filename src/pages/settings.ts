@@ -20,11 +20,10 @@ const save = () => alone(async () => {
 async function show() {
   const settings = await load();
   for (const f of FIELDS) byId<HTMLInputElement>(f).value = settings[f] ?? "";
-  const { times = [] } = (await chrome.storage.local.get("times")) as { times?: number[][] };
-  const sorted = (i: number) => times.map((t) => t[i] ?? 0).sort((a, b) => a - b);
-  const at = (list: number[], share: number) => list[Math.min(list.length - 1, Math.floor(list.length * share))];
-  byId("speed").textContent = times.length
-    ? `${times.length} clicks measured. "Working" shows after ${at(sorted(0), 0.5)} ms. The event is in the calendar after ${at(sorted(1), 0.5)} ms typically, ${at(sorted(1), 0.95)} ms at the slow end.`
+  const { clicks = [] } = (await chrome.storage.local.get("clicks")) as { clicks?: number[][] };
+  const at = (i: number, share = 0.5) => clicks.map((c) => c[i] ?? 0).sort((a, b) => a - b)[Math.min(clicks.length - 1, Math.floor(clicks.length * share))];
+  byId("speed").textContent = clicks.length
+    ? `${clicks.length} ${clicks.length === 1 ? "click" : "clicks"} measured. "Working" shows after ${at(0)} ms. The event is in the calendar after ${at(1)} ms typically, ${at(1, 0.95)} ms at the slow end. TMDB takes ${at(2)} ms of that, and Google ${at(3)} ms.`
     : "Nothing measured yet.";
 }
 

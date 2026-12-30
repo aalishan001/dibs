@@ -1,6 +1,6 @@
 // Runs on YouTube. Places one button, and shows one message after a click.
 // Everything else happens in the background script.
-type Answer = { text: string; undo?: boolean; act?: "connect" | "settings" };
+type Answer = { text: string; tone?: string; undo?: boolean; act?: "connect" | "settings" };
 
 // Left over from before an update.
 for (const id of ["dibs-button", "dibs-message"]) document.getElementById(id)?.remove();
@@ -24,7 +24,7 @@ box.style.cssText = "position:fixed;left:24px;bottom:24px;z-index:9999;max-width
 // between views hides our buttons from it, and a title that loads late moves
 // them while the mouse is down. So a press that began on a button counts
 // wherever it ends, unless the mouse was dragged away.
-const buttons = new Map<HTMLButtonElement, () => void>();
+const buttons = new Map<HTMLButtonElement, (at: number) => void>();
 const near = (e: MouseEvent, p: { x: number; y: number }) => Math.hypot(e.clientX - p.x, e.clientY - p.y) < 10;
 const hits = (e: MouseEvent) =>
   [...buttons.keys()].reverse().find((b) => {
@@ -40,6 +40,7 @@ window.addEventListener("pointermove", (e) => {
   if (!e.isTrusted) return;
   const on = hits(e);
   if (on) rested = { on, x: e.clientX, y: e.clientY };
+  if (on === button) soon();
   else if (e.target !== document.documentElement) rested = null;
 }, { capture: true, passive: true });
 const under = (e: MouseEvent) => hits(e) ?? (e.target === document.documentElement && rested && near(e, rested) ? rested.on : undefined);
@@ -52,7 +53,7 @@ window.addEventListener("click", (e) => {
   if (!e.isTrusted) return;
   const on = from && near(e, from) ? from.on : under(e);
   from = null;
-  if (on?.isConnected && !on.disabled) buttons.get(on)?.();
+  if (on?.isConnected && !on.disabled) buttons.get(on)?.(e.timeStamp);
 }, true);
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -117,18 +118,28 @@ async function send(message: object): Promise<Answer> {
   }
 }
 
+// The mouse is on the button, so a click is likely. The background script can get its connections ready.
+let told = -Infinity;
+function soon() {
+  if (busy || performance.now() - told < 60_000) return;
+  told = performance.now();
+  void send({ do: "soon" });
+}
+
 let busy = false;
-async function press() {
+async function press(at: number) {
   if (busy || location.pathname !== "/watch") return;
   busy = true;
-  const start = performance.now();
   label.data = "working";
   say(null);
-  const working = performance.now() - start;
-  const answer = await send({ do: "claim", video: await readVideo(), working });
+  // Timed from the click to the moment it can be seen: the next frame has been drawn by then.
+  const drawn = new Promise<number>((done) => requestAnimationFrame(() => setTimeout(() => done(performance.now() - at))));
+  const answer = await send({ do: "claim", video: await readVideo() });
   label.data = "Dibs";
   busy = false;
   say(answer);
+  const total = performance.now() - at;
+  if (answer.tone === "good") void drawn.then((working) => send({ do: "took", working, total }));
 }
 
 buttons.set(button, press);
@@ -137,7 +148,7 @@ buttons.set(button, press);
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || message !== "press") return;
   reply(true);
-  void press();
+  void press(performance.now());
 });
 
 async function place() {

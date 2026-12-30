@@ -3,11 +3,11 @@ import type { Candidate } from "./core/entry.ts";
 import type { Lookup } from "./core/match.ts";
 import { Plain } from "./core/plain.ts";
 import { forgetToken, freshToken, getToken, revoke } from "./google/auth.ts";
-import { CalendarError, googleCalendar } from "./google/calendar.ts";
+import { CalendarError, googleCalendar, openCalendar } from "./google/calendar.ts";
 import { mainCalendar, WRITE } from "./google/main.ts";
 import { fromBackup, fromEvents } from "./store/backup.ts";
 import { alone, browserStore as store } from "./store/store.ts";
-import { tmdb } from "./tmdb/client.ts";
+import { openTmdb, tmdb } from "./tmdb/client.ts";
 import { cleanVideo } from "./video.ts";
 import { act, type Action } from "./work/actions.ts";
 import { claim, type Deps, type Outcome, retryPending, type Undo, undoClaim } from "./work/click.ts";
@@ -29,17 +29,43 @@ const deps: Deps = { now: Date.now, lookup, cal, store };
 type Reply = { text: string; tone?: Outcome["tone"]; undo?: boolean; act?: Outcome["act"] };
 const session = async <T>(key: string) => (await chrome.storage.session.get(key))[key] as T | undefined;
 
-async function onClaim(raw: unknown, working: number): Promise<Reply> {
+// Gets the sign-in and the connections ready: when the mouse reaches the button, or at the latest
+// at the click, while TMDB is answering. Nothing about the video is sent.
+let readyAt = 0;
+async function getReady(early: boolean): Promise<void> {
+  if (Date.now() - readyAt < 60_000) return;
+  readyAt = Date.now();
+  const { settings } = await store.load();
+  if (!settings.tmdbKey || !settings.clientId) return;
+  if (early) void openTmdb().catch(() => {});
+  const token = await freshToken(settings);
+  if (settings.calendarId) await openCalendar(token, settings.calendarId);
+}
+
+// How long the last click spent on each side, until the page says how long all of it took.
+let spent: { films: number; google: number } | undefined;
+
+async function onClaim(raw: unknown): Promise<Reply> {
   const start = performance.now();
+  let films = 0;
+  const timed = async <T>(work: Promise<T>) => { const r = await work; films = performance.now() - start; return r; };
   const video = cleanVideo(raw);
   if (!video) return { text: "Couldn't read this video. Reload the page and try again.", tone: "bad" };
-  const { undo, ...rest } = await alone(() => claim(video, deps));
+  void getReady(false).catch(() => {}); // the click itself says what is wrong
+  const { undo, ...rest } = await alone(() => claim(video, { ...deps, lookup: { search: (...a) => timed(lookup.search(...a)), details: (c) => timed(lookup.details(c)) } }));
+  spent = rest.tone === "good" ? { films, google: performance.now() - start - films } : undefined;
   await chrome.storage.session.set({ undo: undo ?? null });
-  const { times = [] } = await chrome.storage.local.get("times");
-  if (rest.tone === "good") await chrome.storage.local.set({ times: [...(times as number[][]), [Math.round(working), Math.round(performance.now() - start)]].slice(-200) });
   // It works again, so try the clicks that didn't get through before.
   if (rest.tone !== "bad") void alone(async () => { if ((await store.load()).pending.length) await retryPending(deps); });
   return { ...rest, ...(undo ? { undo: true } : {}) };
+}
+
+async function onTook(working: number, total: number): Promise<void> {
+  const row = spent && [working, total, spent.films, spent.google].map(Math.round);
+  spent = undefined;
+  if (!row?.every((n) => n >= 0 && n < 120_000)) return;
+  const { clicks = [] } = await chrome.storage.local.get("clicks");
+  await chrome.storage.local.set({ clicks: [...(clicks as number[][]), row].slice(-200) });
 }
 
 async function connect(): Promise<Reply> {
@@ -60,7 +86,9 @@ async function connect(): Promise<Reply> {
 const open = (page: string) => chrome.tabs.create({ url: chrome.runtime.getURL(page) });
 
 type Message =
-  | { do: "claim"; video: unknown; working: number }
+  | { do: "claim"; video: unknown }
+  | { do: "soon" }
+  | { do: "took"; working: number; total: number }
   | { do: "undo" | "connect" | "disconnect" | "settings" | "sync" | "retry" | "rebuild" }
   | { do: "act"; action: Action }
   | { do: "move"; id: string }
@@ -69,7 +97,9 @@ type Message =
 
 async function answer(m: Message, fromPage: boolean): Promise<unknown> {
   // The script on YouTube may only ask for these. The rest belongs to our own pages.
-  if (m.do === "claim") return onClaim(m.video, Number(m.working) || 0);
+  if (m.do === "claim") return onClaim(m.video);
+  if (m.do === "soon") return getReady(true).catch(() => {});
+  if (m.do === "took") return onTook(Number(m.working), Number(m.total));
   if (m.do === "connect") return connect();
   if (m.do === "settings") return void (await open("settings.html"));
   if (m.do === "undo") {
@@ -153,6 +183,7 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
     for (const [id, [title]] of Object.entries(MENU)) chrome.contextMenus.create({ id, title, contexts: ["action"] });
   });
   if (reason === "install") void open("settings.html");
+  void chrome.storage.local.remove("times"); // clicks timed by an older version, which left parts out
 });
 chrome.contextMenus.onClicked.addListener((info) => { const item = MENU[String(info.menuItemId)]; if (item) void open(item[1]); });
 chrome.commands.onCommand.addListener((name) => { const item = MENU[name]; if (item) void open(item[1]); });

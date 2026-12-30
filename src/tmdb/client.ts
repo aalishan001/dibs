@@ -26,6 +26,9 @@ async function get(key: string, path: string, query: Record<string, string>): Pr
   return res.json();
 }
 
+// Opens the connection, which takes longer than a search. No key and no name is sent.
+export const openTmdb = () => fetch(`${API}/configuration`, { credentials: "omit", signal: AbortSignal.timeout(8000) });
+
 const text = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 // TMDB writes a day as midnight UTC. Keep the day, drop the rest.
