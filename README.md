@@ -37,6 +37,7 @@ Shortcuts: Alt+T does the same as the button, Alt+L opens your list. You can als
 | `contextMenus` | The menu when you right-click the icon |
 | `activeTab`, `scripting` | Makes the icon work in tabs that were open before Dibs was installed |
 | Scripts on `www.youtube.com` | Shows the button, and reads the open video when you click it |
+| `api.themoviedb.org` | Speed only. Without it, the browser asks TMDB for permission before every request, and a click takes longer. The browser may describe it as "Read and change your data on api.themoviedb.org". Dibs only looks up films and series there |
 | Google: `calendar.app.created` | Makes the Dibs calendar. It can't see or change your other calendars |
 | Google: `calendar.events.owned` | Only if you import, or move an imported event. Asked for at that moment and not stored |
 

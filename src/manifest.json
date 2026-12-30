@@ -18,6 +18,9 @@
     "scripting",
     "storage"
   ],
+  "host_permissions": [
+    "https://api.themoviedb.org/*"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"

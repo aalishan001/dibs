@@ -61,14 +61,22 @@ try {
     });
   };
 
-  const apis = () => check("TMDB and Google Calendar answer with no host permission", async () => {
-    const codes = await page.run(`Promise.all([
+  const apis = async () => {
+    await check("the browser goes straight to TMDB, without asking it first", async () => {
+      // TMDB doesn't list this header as allowed, so if the browser asked first, the answer would be no.
+      const code = await page.run(`fetch("https://api.themoviedb.org/3/movie/11", { headers: { Authorization: "Bearer made-up", "X-Made-Up": "1" } }).then((r) => r.status, String)`);
+      must(code === 401, `expected 401 for a made-up key, got ${code}`);
+      return "one trip for each request";
+    });
+    await check("TMDB and Google Calendar answer", async () => {
+      const codes = await page.run(`Promise.all([
       fetch("https://api.themoviedb.org/3/movie/11", { headers: { Authorization: "Bearer made-up" } }),
       fetch("https://www.googleapis.com/calendar/v3/calendars", { method: "POST", headers: { Authorization: "Bearer made-up", "Content-Type": "application/json" }, body: "{}" }),
     ]).then((all) => all.map((r) => r.status))`);
-    must(codes.join() === "401,401", `expected 401,401 for a made-up token, got ${codes}`);
-    return "both refused a made-up token with a readable 401";
-  });
+      must(codes.join() === "401,401", `expected 401,401 for a made-up token, got ${codes}`);
+      return "both refused a made-up token with a readable 401";
+    });
+  };
 
   const youtube = async () => {
     const tab = await brave.open("https://www.youtube.com/results?search_query=official+trailer+hindi+film+2027");
